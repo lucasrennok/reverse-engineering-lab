@@ -1,13 +1,18 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_SIZE: u64 = 64 * 1024 * 1024;
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 const MAX_STRINGS: usize = 200;
 const MAX_STRING_LENGTH: usize = 4096;
+const MAX_DECOMPILE_OUTPUT_BYTES: u64 = 1024 * 1024;
+const DECOMPILE_TIMEOUT: Duration = Duration::from_secs(11 * 60);
 
 #[derive(Debug, Serialize)]
 struct Report {
@@ -18,6 +23,22 @@ struct Report {
     findings: Vec<String>,
     strings: Vec<String>,
     arch: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Decompilation {
+    name: String,
+    kind: String,
+    tool: String,
+    output: String,
+}
+
+struct TemporaryWorkspace(PathBuf);
+
+impl Drop for TemporaryWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[tauri::command]
@@ -39,6 +60,221 @@ fn analyze_path(path: String) -> Result<Report, String> {
         .and_then(|part| part.to_str())
         .ok_or("Nome de arquivo inválido")?;
     analyze_reader(name, BufReader::with_capacity(READ_BUFFER_SIZE, file), size)
+}
+
+#[tauri::command]
+async fn decompile_path(path: String) -> Result<Decompilation, String> {
+    tauri::async_runtime::spawn_blocking(move || decompile_binary(Path::new(&path)))
+        .await
+        .map_err(|error| format!("A tarefa de descompilação falhou: {error}"))?
+}
+
+fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
+    if !file_path.is_absolute() {
+        return Err("O caminho de descompilação deve ser absoluto".into());
+    }
+    let mut input = File::open(file_path)
+        .map_err(|error| format!("Não foi possível abrir o binário: {error}"))?;
+    let metadata = input
+        .metadata()
+        .map_err(|error| format!("Não foi possível ler os metadados: {error}"))?;
+    if metadata.len() > MAX_SIZE {
+        return Err("O limite inicial de descompilação é 64 MiB".into());
+    }
+    let mut magic = [0_u8; 4];
+    let read = input
+        .read(&mut magic)
+        .map_err(|error| format!("Não foi possível ler o cabeçalho: {error}"))?;
+    let kind = if read >= 2 && magic[..2] == *b"MZ" {
+        "PE/EXE"
+    } else if read == 4 && magic == *b"\x7fELF" {
+        "ELF"
+    } else {
+        return Err("Ghidra aceita PE/EXE e ELF nesta integração. APK usa JADX/Apktool.".into());
+    };
+    drop(input);
+
+    let headless = find_ghidra_headless()?;
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let workspace_path = std::env::temp_dir().join(format!(
+        "sentinel-lab-ghidra-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&workspace_path)
+        .map_err(|error| format!("Não foi possível criar a pasta temporária: {error}"))?;
+    let workspace = TemporaryWorkspace(workspace_path);
+    let script_dir = workspace.0.join("scripts");
+    fs::create_dir_all(&script_dir)
+        .map_err(|error| format!("Não foi possível preparar o script Ghidra: {error}"))?;
+    fs::write(
+        script_dir.join("ExportDecompilation.java"),
+        include_str!("../scripts/ExportDecompilation.java"),
+    )
+    .map_err(|error| format!("Não foi possível preparar o script Ghidra: {error}"))?;
+
+    let project_name = format!("SentinelLab-{}-{unique}", std::process::id());
+    let output_path = workspace.0.join("decompilation.txt");
+    let log_path = workspace.0.join("ghidra.log");
+    let mut command = build_ghidra_command(
+        &headless,
+        &workspace.0,
+        &project_name,
+        file_path,
+        &script_dir,
+        &output_path,
+        &log_path,
+    )?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Não foi possível iniciar Ghidra: {error}"))?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("Falha aguardando o Ghidra: {error}"))?
+        {
+            if !status.success() {
+                let details = read_log_tail(&log_path);
+                return Err(if details.is_empty() {
+                    format!("Ghidra encerrou com código {status}")
+                } else {
+                    format!("Ghidra falhou: {details}")
+                });
+            }
+            break;
+        }
+        if started.elapsed() >= DECOMPILE_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("A análise excedeu o limite de 11 minutos e foi interrompida".into());
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    let output_metadata = fs::metadata(&output_path)
+        .map_err(|_| "Ghidra terminou sem produzir pseudocódigo; confira a compatibilidade do JDK e ghidra.log".to_string())?;
+    if output_metadata.len() > MAX_DECOMPILE_OUTPUT_BYTES {
+        return Err("A saída do Ghidra excedeu o limite de 1 MiB".into());
+    }
+    let output = fs::read_to_string(&output_path)
+        .map_err(|error| format!("Não foi possível ler o resultado do Ghidra: {error}"))?;
+    let name = file_path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or("binário local")
+        .to_owned();
+    Ok(Decompilation {
+        name,
+        kind: kind.to_owned(),
+        tool: "Ghidra Headless".into(),
+        output,
+    })
+}
+
+fn find_ghidra_headless() -> Result<PathBuf, String> {
+    let home = std::env::var_os("GHIDRA_HOME").ok_or_else(|| {
+        "Ghidra não foi localizado. Instale o Ghidra e configure GHIDRA_HOME para a pasta extraída.".to_string()
+    })?;
+    let support = PathBuf::from(home).join("support");
+    #[cfg(target_os = "windows")]
+    let candidates = [
+        support.join("analyzeHeadless.bat"),
+        support.join("analyzeHeadless"),
+    ];
+    #[cfg(not(target_os = "windows"))]
+    let candidates = [support.join("analyzeHeadless")];
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .ok_or_else(|| {
+            "GHIDRA_HOME não contém support/analyzeHeadless; confira a pasta configurada.".into()
+        })
+}
+
+fn build_ghidra_command(
+    headless: &Path,
+    project_location: &Path,
+    project_name: &str,
+    input_path: &Path,
+    script_dir: &Path,
+    output_path: &Path,
+    log_path: &Path,
+) -> Result<Command, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let runner_path = project_location.join("run-ghidra.ps1");
+        fs::write(&runner_path, include_str!("../scripts/run-ghidra.ps1"))
+            .map_err(|error| format!("Não foi possível preparar o launcher: {error}"))?;
+        let mut command = Command::new("powershell.exe");
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(runner_path)
+            .arg("-BatchPath")
+            .arg(headless)
+            .arg("-ProjectLocation")
+            .arg(project_location)
+            .arg("-ProjectName")
+            .arg(project_name)
+            .arg("-InputPath")
+            .arg(input_path)
+            .arg("-ScriptDirectory")
+            .arg(script_dir)
+            .arg("-OutputPath")
+            .arg(output_path)
+            .arg("-LogPath")
+            .arg(log_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(command)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let log = File::create(log_path)
+            .map_err(|error| format!("Não foi possível criar log temporário: {error}"))?;
+        let error_log = log
+            .try_clone()
+            .map_err(|error| format!("Não foi possível preparar log temporário: {error}"))?;
+        let mut command = Command::new(headless);
+        command
+            .arg(project_location)
+            .arg(project_name)
+            .arg("-import")
+            .arg(input_path)
+            .arg("-scriptPath")
+            .arg(script_dir)
+            .arg("-postScript")
+            .arg("ExportDecompilation.java")
+            .arg(output_path)
+            .arg("-deleteProject")
+            .arg("-max-cpu")
+            .arg("2")
+            .arg("-analysisTimeoutPerFile")
+            .arg("300")
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(error_log));
+        Ok(command)
+    }
+}
+
+fn read_log_tail(path: &Path) -> String {
+    fs::read_to_string(path)
+        .map(|text| {
+            let tail = text.chars().rev().take(4000).collect::<String>();
+            tail.chars().rev().collect::<String>()
+        })
+        .unwrap_or_default()
 }
 
 fn analyze_reader(name: &str, mut reader: impl Read, size: u64) -> Result<Report, String> {
@@ -149,7 +385,11 @@ fn save_string(strings: &mut Vec<String>, current: &[u8]) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![analyze_file, analyze_path])
+        .invoke_handler(tauri::generate_handler![
+            analyze_file,
+            analyze_path,
+            decompile_path
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar Sentinel Lab");
 }
@@ -201,6 +441,25 @@ mod tests {
     #[test]
     fn rejects_relative_paths() {
         assert!(analyze_path("sample.exe".into()).is_err());
+    }
+
+    #[test]
+    fn decompiler_rejects_relative_paths() {
+        assert!(decompile_binary(Path::new("sample.exe"))
+            .unwrap_err()
+            .contains("absoluto"));
+    }
+
+    #[test]
+    fn decompiler_rejects_unsupported_magic_before_looking_for_ghidra() {
+        let path = std::env::temp_dir().join(format!(
+            "sentinel-lab-{}-unsupported.bin",
+            std::process::id()
+        ));
+        fs::write(&path, b"not a supported executable").unwrap();
+        let error = decompile_binary(&path).unwrap_err();
+        fs::remove_file(path).unwrap();
+        assert!(error.contains("PE/EXE e ELF"));
     }
 
     #[test]

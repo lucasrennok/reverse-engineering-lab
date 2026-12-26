@@ -35,7 +35,8 @@ describe('Sentinel Lab UI', () => {
   it('renders different content for each navigation destination', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));
-    expect(screen.getByText(/Ghidra para PE\/ELF/)).toBeTruthy();
+    expect(screen.getByText('Pseudocódigo de funções')).toBeTruthy();
+    expect(screen.getByText(/GHIDRA_HOME/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Comportamento' }));
     expect(screen.getByText(/não executa amostras nesta versão/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Rede' }));
@@ -46,6 +47,29 @@ describe('Sentinel Lab UI', () => {
     expect(screen.getByText(/relatório exportável/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Visão geral' }));
     expect(screen.getByText('Módulos de análise')).toBeTruthy();
+  });
+
+  it('runs the Ghidra bridge and displays returned pseudocode', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(open).mockResolvedValueOnce('C:\\samples\\demo.exe');
+    vi.mocked(invoke).mockResolvedValueOnce({
+      name: 'demo.exe',
+      kind: 'PE/EXE',
+      tool: 'Ghidra Headless',
+      output: 'int main(void) { return 0; }',
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Executar descompilação' }));
+    await waitFor(() => expect(screen.getByText('int main(void) { return 0; }')).toBeTruthy());
+    expect(invoke).toHaveBeenCalledWith('decompile_path', { path: 'C:\\samples\\demo.exe' });
+  });
+
+  it('explains that Ghidra integration requires the desktop app in browser mode', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Executar descompilação' }));
+    expect(screen.getByText(/só está disponível na janela desktop/)).toBeTruthy();
   });
 
   it('opens the settings destination from the sandbox notice', () => {

@@ -33,6 +33,8 @@ import type { LucideIcon } from 'lucide-react';
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { analyzeArtifact, type Report } from './core/analyze';
+
+type Decompilation = { name: string; kind: string; tool: string; output: string };
 const tabs = [
   ['Visão geral', Gauge],
   ['Análise estática', FileSearch],
@@ -44,7 +46,7 @@ const tabs = [
 ] as const;
 const modules: Array<[LucideIcon, string, string, string]> = [
   [FileSearch, 'Estática', 'Hashes, cabeçalhos, strings e indicadores locais.', 'Inicial'],
-  [FileCode2, 'Descompilação', 'Integração futura com ferramentas locais.', 'Planejado'],
+  [FileCode2, 'Descompilação', 'Pseudocódigo local para PE/ELF com Ghidra.', 'Ghidra'],
   [FlaskConical, 'Comportamento', 'Execução isolada via sandbox WSL2.', 'Desativado'],
   [Network, 'Rede', 'Captura e revisão de indicadores de rede.', 'Planejado'],
   [Bug, 'Ameaças', 'Triagem local sem submeter amostras.', 'Planejado'],
@@ -60,6 +62,7 @@ function fmt(n: number) {
 export default function App() {
   const [active, setActive] = useState('Visão geral'),
     [file, setFile] = useState<Report | null>(null),
+    [decompilation, setDecompilation] = useState<Decompilation | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [noticeVisible, setNoticeVisible] = useState(true);
@@ -93,6 +96,28 @@ export default function App() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível analisar o arquivo local.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function decompileBinary() {
+    if (!isTauri()) {
+      setError('A descompilação com Ghidra só está disponível na janela desktop.');
+      return;
+    }
+    setError('');
+    setDecompilation(null);
+    setBusy(true);
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: 'Executáveis PE/ELF', extensions: ['exe', 'elf'] }],
+      });
+      if (typeof selected === 'string') {
+        setDecompilation(await invoke<Decompilation>('decompile_path', { path: selected }));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'A descompilação local falhou.');
     } finally {
       setBusy(false);
     }
@@ -369,8 +394,10 @@ export default function App() {
               active={active}
               file={file}
               onAnalyze={chooseArtifact}
+              onDecompile={decompileBinary}
               onSettings={() => setActive('Configurações')}
               onDownload={downloadReport}
+              decompilation={decompilation}
             />
           )}
         </div>
@@ -382,7 +409,7 @@ function pageSubtitle(page: string) {
   const subtitles: Record<string, string> = {
     'Visão geral': 'Acompanhe a sessão e inicie uma inspeção local.',
     'Análise estática': 'Inspeção local básica de formato, hash e strings.',
-    Descompilação: 'Visualização de assembly e pseudocódigo ainda não disponível.',
+    Descompilação: 'Descompilação local PE/ELF com Ghidra Headless.',
     Comportamento: 'Execução dinâmica permanece desativada sem sandbox isolado.',
     Rede: 'Análise de tráfego ainda não está implementada.',
     Ameaças: 'Triagem inicial sem veredito automático de malware.',
@@ -395,21 +422,20 @@ function FeaturePage({
   active,
   file,
   onAnalyze,
+  onDecompile,
   onSettings,
   onDownload,
+  decompilation,
 }: {
   active: string;
   file: Report | null;
   onAnalyze: () => void;
+  onDecompile: () => void;
   onSettings: () => void;
   onDownload: () => void;
+  decompilation: Decompilation | null;
 }) {
   const descriptions: Record<string, { icon: LucideIcon; status: string; text: string }> = {
-    Descompilação: {
-      icon: FileCode2,
-      status: 'Planejado',
-      text: 'Ghidra para PE/ELF e JADX/Apktool para APK/DEX ainda não estão conectados. Esta tela não gera pseudocódigo nem altera binários.',
-    },
     Comportamento: {
       icon: Activity,
       status: 'Desativado',
@@ -421,6 +447,46 @@ function FeaturePage({
       text: 'Importação de PCAP, extração de indicadores e visualização de conexões ainda não estão disponíveis.',
     },
   };
+  if (active === 'Descompilação') {
+    return (
+      <section className="route-page" aria-label="Descompilação">
+        <div className="route-toolbar">
+          <div>
+            <h2>Ghidra para PE e ELF</h2>
+            <p>Importa o binário no Ghidra Headless e exporta pseudocódigo localmente.</p>
+          </div>
+          <button className="primary-btn" onClick={onDecompile}>
+            <FileCode2 size={16} /> Executar descompilação
+          </button>
+        </div>
+        {decompilation ? (
+          <div className="panel route-panel decompilation-panel">
+            <div className="panel-title">
+              <FileCode2 size={16} /> {decompilation.name} · {decompilation.kind} ·{' '}
+              {decompilation.tool}
+            </div>
+            <pre className="decompilation-output">{decompilation.output}</pre>
+          </div>
+        ) : (
+          <div className="panel feature-card">
+            <div className="module-icon">
+              <FileCode2 size={20} />
+            </div>
+            <span className="module-status">Ghidra local</span>
+            <h2>Pseudocódigo de funções</h2>
+            <p>
+              Escolha um executável PE ou ELF. O Sentinel Lab chama `analyzeHeadless`, limita a
+              execução a 11 minutos e o resultado exportado a 1 MiB. Nenhuma amostra é executada.
+            </p>
+            <p className="muted">
+              Requer Ghidra instalado, JDK compatível e GHIDRA_HOME apontando para a pasta extraída.
+              O Ghidra 12.2 requer JDK 25.
+            </p>
+          </div>
+        )}
+      </section>
+    );
+  }
   if (active === 'Análise estática' || active === 'Ameaças') {
     return (
       <section className="route-page" aria-label={active}>

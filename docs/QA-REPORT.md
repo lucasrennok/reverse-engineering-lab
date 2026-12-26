@@ -2,29 +2,29 @@
 
 ## Resultado executivo
 
-O projeto nesta pasta é um MVP de inspeção inicial, não a plataforma completa descrita no escopo. As abas exibem telas e estados próprios. O adaptador Ghidra Headless para PE/ELF foi adicionado, mas depende do Ghidra/JDK instalado e não foi validado end-to-end neste computador. JADX/Apktool e demais módulos continuam pendentes. O relatório de cobertura mede somente o código existente e testado; não mede recursos ainda não implementados.
+O projeto nesta pasta é um MVP de engenharia reversa, ainda não a plataforma completa descrita no escopo. Os adaptadores Ghidra Headless, JADX e Apktool foram conectados ao app, mas dependem das ferramentas instaladas e não foram validados end-to-end neste computador. O relatório de cobertura mede somente o código existente e testado; não mede recursos ainda não implementados.
 
 ## Testes frontend
 
-Última execução: 28 testes Vitest passaram. Cobertura medida com V8:
+Última execução: 29 testes Vitest passaram. Cobertura medida com V8:
 
 | Métrica    | Resultado | Meta configurada |
 | ---------- | --------: | ---------------: |
-| Statements |    97,93% |              90% |
-| Branches   |    93,33% |              90% |
+| Statements |    95,83% |              90% |
+| Branches   |    90,56% |              90% |
 | Functions  |      100% |              90% |
-| Lines      |    98,90% |              90% |
+| Lines      |    96,42% |              90% |
 
-Os testes exercitam telas de navegação, chamada simulada da ponte Ghidra, aviso dispensável, seletor nativo e fallback de navegador, cancelamento/erro do seletor, exportação JSON em memória e limites. A ponte Ghidra real não foi exercitada porque Ghidra não está instalado. Também não há cobertura de JADX/Apktool, análise dinâmica, persistência ou integração real Android.
+Os testes exercitam navegação, chamadas simuladas das pontes Ghidra/JADX/Apktool, seletor nativo, exportação JSON e limites. As ferramentas reais não foram exercitadas porque não estão instaladas. Não há cobertura de análise dinâmica, patching, rebuild ou assinatura.
 
 ## Build e qualidade
 
-- `npm run build`: passou (bundle JavaScript 174,48 kB; gzip 54,30 kB).
+- `npm run build`: passou (bundle JavaScript 176,54 kB; gzip 54,82 kB).
 - `npm run lint`: passou.
 - `npm run format:check`: passou.
 - `npm audit --audit-level=high`: zero vulnerabilidades reportadas no conjunto npm.
 - `cargo fmt --all -- --check`: passou no Docker oficial `rust:1-bookworm`.
-- `cargo test --locked`: 11 testes passaram no Docker com dependências GTK/WebKit do Tauri.
+- `cargo test --locked`: 13 testes passaram no Docker com dependências GTK/WebKit do Tauri.
 - `cargo clippy --locked --all-targets --all-features -- -D warnings`: passou.
 - Não foi executado DAST, cargo-mutants, chaos testing, benchmark ou profiling.
 
@@ -38,8 +38,8 @@ Não há benchmark representativo nem medição de latência/CPU ainda, portanto
 
 ## Funcionalidades pendentes do escopo
 
-- Ghidra: validar com instalação real, adicionar visualização navegável de disassembly e funções; grafo de chamadas para PE/ELF.
-- JADX/Apktool: APK/DEX, Manifest/permissões, recursos, Smali, rebuild e assinatura de APK modificado.
+- Ghidra/JADX/Apktool: validar cada integração com as ferramentas instaladas e amostras autorizadas; adicionar visualização navegável de disassembly, Java e Smali.
+- Patch, rebuild e assinatura de APK modificado com diff e validação do artefato.
 - Edição/patching e comparação com original.
 - SQLite, histórico, cache por hash, backup autenticado/criptografado e restauração.
 - Ferramentas de análise de malware, YARA e indicadores.
@@ -51,4 +51,4 @@ Não há benchmark representativo nem medição de latência/CPU ainda, portanto
 
 ## Ambiente
 
-Docker Desktop responde e executa container Linux. WSL2 `--status` informou versão 2 e distribuição padrão `docker-desktop`; `wsl -l -v` retornou acesso negado. No Windows foram encontrados Java 17 e GNU `objdump`; Ghidra, JADX e Apktool não estão no PATH e não foram localizados nas pastas comuns. Ghidra 12.2 requer JDK 25, então o Java 17 disponível não basta para validar essa integração.
+Docker Desktop responde e executa container Linux. WSL2 `--status` informou versão 2 e distribuição padrão `docker-desktop`; `wsl -l -v` retornou acesso negado. No Windows foram encontrados Java 17 e GNU `objdump`; Ghidra, JADX e Apktool não estão no PATH nem nas pastas comuns. Ghidra 12.2 requer JDK 25, então o Java 17 disponível não basta para validar as integrações.

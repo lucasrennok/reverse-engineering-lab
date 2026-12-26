@@ -65,6 +65,40 @@ describe('Sentinel Lab UI', () => {
     expect(invoke).toHaveBeenCalledWith('decompile_path', { path: 'C:\\samples\\demo.exe' });
   });
 
+  it('runs JADX and Apktool bridges and shows persistent output locations', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(open)
+      .mockResolvedValueOnce('C:\\samples\\demo.apk')
+      .mockResolvedValueOnce('C:\\samples\\demo.apk');
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({
+        name: 'demo.apk',
+        tool: 'JADX',
+        output_dir: 'C:\\Users\\Lucas\\AppData\\Local\\sentinel\\jadx-demo',
+        file_count: 12,
+        total_bytes: 4096,
+        files: ['sources/MainActivity.java'],
+      })
+      .mockResolvedValueOnce({
+        name: 'demo.apk',
+        tool: 'Apktool',
+        output_dir: 'C:\\Users\\Lucas\\AppData\\Local\\sentinel\\apktool-demo',
+        file_count: 20,
+        total_bytes: 8192,
+        files: ['smali/MainActivity.smali'],
+      });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Selecionar APK e executar JADX' }));
+    await waitFor(() => expect(screen.getByText('sources/MainActivity.java')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Selecionar APK e executar Apktool' }));
+    await waitFor(() => expect(screen.getByText('smali/MainActivity.smali')).toBeTruthy());
+    expect(invoke).toHaveBeenNthCalledWith(1, 'decompile_apk_jadx', {
+      path: 'C:\\samples\\demo.apk',
+    });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'decode_apktool', { path: 'C:\\samples\\demo.apk' });
+  });
+
   it('explains that Ghidra integration requires the desktop app in browser mode', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));

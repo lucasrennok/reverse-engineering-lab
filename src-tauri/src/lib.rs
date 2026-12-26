@@ -1,17 +1,21 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::Manager;
 
 const MAX_SIZE: u64 = 64 * 1024 * 1024;
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 const MAX_STRINGS: usize = 200;
 const MAX_STRING_LENGTH: usize = 4096;
 const MAX_DECOMPILE_OUTPUT_BYTES: u64 = 1024 * 1024;
+const MAX_DECODED_APK_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_DECODED_APK_FILES: usize = 10_000;
 const DECOMPILE_TIMEOUT: Duration = Duration::from_secs(11 * 60);
 
 #[derive(Debug, Serialize)]
@@ -33,11 +37,34 @@ struct Decompilation {
     output: String,
 }
 
+#[derive(Debug, Serialize)]
+struct LocalToolResult {
+    name: String,
+    tool: String,
+    output_dir: String,
+    file_count: usize,
+    total_bytes: u64,
+    files: Vec<String>,
+}
+
 struct TemporaryWorkspace(PathBuf);
 
 impl Drop for TemporaryWorkspace {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct RemoveOnDrop {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -67,6 +94,128 @@ async fn decompile_path(path: String) -> Result<Decompilation, String> {
     tauri::async_runtime::spawn_blocking(move || decompile_binary(Path::new(&path)))
         .await
         .map_err(|error| format!("A tarefa de descompilação falhou: {error}"))?
+}
+
+#[tauri::command]
+async fn decompile_apk_jadx(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<LocalToolResult, String> {
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Não foi possível localizar os dados locais do app: {error}"))?;
+    tauri::async_runtime::spawn_blocking(move || run_apk_tool("jadx", Path::new(&path), &data_dir))
+        .await
+        .map_err(|error| format!("A tarefa JADX falhou: {error}"))?
+}
+
+#[tauri::command]
+async fn decode_apktool(app: tauri::AppHandle, path: String) -> Result<LocalToolResult, String> {
+    let data_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Não foi possível localizar os dados locais do app: {error}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        run_apk_tool("apktool", Path::new(&path), &data_dir)
+    })
+    .await
+    .map_err(|error| format!("A tarefa Apktool falhou: {error}"))?
+}
+
+fn run_apk_tool(
+    tool: &str,
+    input_path: &Path,
+    app_data_dir: &Path,
+) -> Result<LocalToolResult, String> {
+    if !input_path.is_absolute() {
+        return Err("O caminho do APK deve ser absoluto".into());
+    }
+    let mut input =
+        File::open(input_path).map_err(|error| format!("Não foi possível abrir o APK: {error}"))?;
+    let size = input
+        .metadata()
+        .map_err(|error| format!("Não foi possível ler os metadados do APK: {error}"))?
+        .len();
+    if size > MAX_SIZE {
+        return Err("O limite inicial de entrada é 64 MiB por APK".into());
+    }
+    let mut magic = [0_u8; 4];
+    let read = input
+        .read(&mut magic)
+        .map_err(|error| format!("Não foi possível ler o cabeçalho do APK: {error}"))?;
+    if read < 4 || !magic.starts_with(b"PK") {
+        return Err("O arquivo selecionado não possui um cabeçalho ZIP/APK válido".into());
+    }
+    drop(input);
+
+    let executable = find_apk_tool(tool)?;
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let output_dir = app_data_dir
+        .join("recovered")
+        .join(format!("{tool}-{}-{unique}", std::process::id()));
+    let output_guard = RemoveOnDrop {
+        path: output_dir.clone(),
+        keep: false,
+    };
+    fs::create_dir_all(
+        output_dir
+            .parent()
+            .ok_or("Não foi possível preparar a pasta de saída")?,
+    )
+    .map_err(|error| format!("Não foi possível criar a pasta de saída: {error}"))?;
+    let workspace_path = std::env::temp_dir().join(format!(
+        "sentinel-lab-{tool}-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&workspace_path)
+        .map_err(|error| format!("Não foi possível criar a pasta temporária: {error}"))?;
+    let workspace = TemporaryWorkspace(workspace_path);
+    let log_path = workspace.0.join("tool.log");
+    let arguments = if tool == "jadx" {
+        vec![
+            "--threads-count".into(),
+            "2".into(),
+            "--output-dir".into(),
+            output_dir.to_string_lossy().into_owned(),
+            input_path.to_string_lossy().into_owned(),
+        ]
+    } else {
+        vec![
+            "d".into(),
+            input_path.to_string_lossy().into_owned(),
+            "-o".into(),
+            output_dir.to_string_lossy().into_owned(),
+        ]
+    };
+    let mut command = build_local_tool_command(&executable, &arguments, &workspace.0, &log_path)?;
+    run_limited_tool(&mut command, &output_dir, &log_path)?;
+    let (file_count, total_bytes, files) = directory_summary(&output_dir)?;
+    if file_count > MAX_DECODED_APK_FILES || total_bytes > MAX_DECODED_APK_BYTES {
+        return Err("A saída excedeu o limite de 10.000 arquivos ou 256 MiB".into());
+    }
+    if file_count == 0 {
+        return Err(format!("{tool} não produziu arquivos de saída"));
+    }
+    let name = input_path
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or("APK local")
+        .to_owned();
+    let output = LocalToolResult {
+        name,
+        tool: if tool == "jadx" { "JADX" } else { "Apktool" }.into(),
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        file_count,
+        total_bytes,
+        files,
+    };
+    let mut output_guard = output_guard;
+    output_guard.keep = true;
+    Ok(output)
 }
 
 fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
@@ -192,6 +341,190 @@ fn find_ghidra_headless() -> Result<PathBuf, String> {
         .ok_or_else(|| {
             "GHIDRA_HOME não contém support/analyzeHeadless; confira a pasta configurada.".into()
         })
+}
+
+fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
+    let (environment, names): (&str, &[&str]) = if tool == "jadx" {
+        #[cfg(target_os = "windows")]
+        let names = &["jadx.bat", "jadx.exe"];
+        #[cfg(not(target_os = "windows"))]
+        let names = &["jadx"];
+        ("JADX_HOME", names)
+    } else {
+        #[cfg(target_os = "windows")]
+        let names = &["apktool.bat", "apktool.exe"];
+        #[cfg(not(target_os = "windows"))]
+        let names = &["apktool"];
+        ("APKTOOL_PATH", names)
+    };
+    if let Some(configured) = std::env::var_os(environment) {
+        let path = PathBuf::from(configured);
+        if path.is_file() {
+            return Ok(path);
+        }
+        for base in [path.clone(), path.join("bin")] {
+            for name in names {
+                let candidate = base.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+        return Err(format!(
+            "{tool} não foi encontrado no caminho definido por {environment}"
+        ));
+    }
+    for directory in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        for name in names {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(format!(
+        "{tool} não foi localizado. Instale a ferramenta e configure {environment}."
+    ))
+}
+
+fn build_local_tool_command(
+    executable: &Path,
+    arguments: &[String],
+    _workspace: &Path,
+    log_path: &Path,
+) -> Result<Command, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let runner_path = _workspace.join("run-local-tool.ps1");
+        fs::write(&runner_path, include_str!("../scripts/run-local-tool.ps1"))
+            .map_err(|error| format!("Não foi possível preparar o launcher: {error}"))?;
+        let arguments_json = serde_json::to_string(arguments)
+            .map_err(|error| format!("Não foi possível preparar argumentos: {error}"))?;
+        let mut command = Command::new("powershell.exe");
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(runner_path)
+            .arg("-Executable")
+            .arg(executable)
+            .arg("-ArgumentsJson")
+            .arg(arguments_json)
+            .arg("-LogPath")
+            .arg(log_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(command)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let log = File::create(log_path)
+            .map_err(|error| format!("Não foi possível criar log temporário: {error}"))?;
+        let error_log = log
+            .try_clone()
+            .map_err(|error| format!("Não foi possível preparar log temporário: {error}"))?;
+        let mut command = Command::new(executable);
+        command
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(error_log));
+        Ok(command)
+    }
+}
+
+fn run_limited_tool(
+    command: &mut Command,
+    output_dir: &Path,
+    log_path: &Path,
+) -> Result<(), String> {
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Não foi possível iniciar a ferramenta: {error}"))?;
+    let started = Instant::now();
+    let mut last_scan = Instant::now();
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("Falha aguardando a ferramenta: {error}"))?
+        {
+            if !status.success() {
+                let details = read_log_tail(log_path);
+                return Err(if details.is_empty() {
+                    format!("A ferramenta encerrou com código {status}")
+                } else {
+                    format!("A ferramenta falhou: {details}")
+                });
+            }
+            return Ok(());
+        }
+        if started.elapsed() >= DECOMPILE_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("A ferramenta excedeu o limite de 11 minutos e foi interrompida".into());
+        }
+        if last_scan.elapsed() >= Duration::from_secs(2) && output_dir.exists() {
+            let (files, bytes, _) = directory_summary(output_dir)?;
+            if files > MAX_DECODED_APK_FILES || bytes > MAX_DECODED_APK_BYTES {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(
+                    "A saída excedeu o limite de 10.000 arquivos ou 256 MiB; foi interrompida"
+                        .into(),
+                );
+            }
+            last_scan = Instant::now();
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+}
+
+fn directory_summary(root: &Path) -> Result<(usize, u64, Vec<String>), String> {
+    let mut pending = VecDeque::from([root.to_path_buf()]);
+    let mut count = 0_usize;
+    let mut bytes = 0_u64;
+    let mut names = Vec::new();
+    while let Some(directory) = pending.pop_front() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("Não foi possível ler a saída da ferramenta: {error}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let entry_type = entry
+                .file_type()
+                .map_err(|error| format!("Não foi possível ler a saída: {error}"))?;
+            if entry_type.is_symlink() {
+                continue;
+            }
+            let entry_path = entry.path();
+            if entry_type.is_dir() {
+                pending.push_back(entry_path);
+            } else if entry_type.is_file() {
+                count += 1;
+                bytes = bytes
+                    .saturating_add(entry.metadata().map_err(|error| error.to_string())?.len());
+                if names.len() < 100 {
+                    names.push(
+                        entry_path
+                            .strip_prefix(root)
+                            .unwrap_or(&entry_path)
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+                if count > MAX_DECODED_APK_FILES || bytes > MAX_DECODED_APK_BYTES {
+                    return Ok((count, bytes, names));
+                }
+            }
+        }
+    }
+    names.sort();
+    Ok((count, bytes, names))
 }
 
 fn build_ghidra_command(
@@ -388,7 +721,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             analyze_file,
             analyze_path,
-            decompile_path
+            decompile_path,
+            decompile_apk_jadx,
+            decode_apktool
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar Sentinel Lab");
@@ -460,6 +795,27 @@ mod tests {
         let error = decompile_binary(&path).unwrap_err();
         fs::remove_file(path).unwrap();
         assert!(error.contains("PE/EXE e ELF"));
+    }
+
+    #[test]
+    fn apk_tool_rejects_relative_paths() {
+        assert!(
+            run_apk_tool("jadx", Path::new("application.apk"), Path::new("/tmp"))
+                .unwrap_err()
+                .contains("absoluto")
+        );
+    }
+
+    #[test]
+    fn apk_tool_rejects_non_zip_input_before_looking_for_tools() {
+        let path = std::env::temp_dir().join(format!(
+            "sentinel-lab-{}-unsupported.apk",
+            std::process::id()
+        ));
+        fs::write(&path, b"not an apk").unwrap();
+        let error = run_apk_tool("jadx", &path, &std::env::temp_dir()).unwrap_err();
+        fs::remove_file(path).unwrap();
+        assert!(error.contains("ZIP/APK válido"));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 # Sentinel Lab
 
-Workbench desktop local para triagem estática de executáveis. Interface React + TypeScript, shell Tauri 2 e núcleo Rust. Esta versão inicial reconhece extensão/magic bytes, calcula SHA-256 e extrai até 200 strings ASCII. Não descompila, não conclui que um arquivo é malware e não executa amostras.
+Workbench desktop local para triagem e engenharia reversa. Interface React + TypeScript, shell Tauri 2 e núcleo Rust. Inclui triagem básica, pseudocódigo PE/ELF via Ghidra Headless e decodificação de APK via JADX/Apktool quando essas ferramentas externas estão instaladas. Não conclui que um arquivo é malware e não executa amostras.
 
-A ausência de descompilação nesta versão descreve o estado atual do MVP, não uma mudança no objetivo. Desmontagem e pseudocódigo com Ghidra, e APK/DEX com JADX/Apktool, são partes centrais ainda pendentes da plataforma e estão registradas no roadmap e no relatório de auditoria.
+As ferramentas externas não estão embutidas. A integração Ghidra/JADX/Apktool precisa de instalação e configuração local, descritas abaixo. Reconstrução/patching, assinatura de APK e análise dinâmica continuam pendentes.
 
 ## Plataformas
 
@@ -35,24 +35,28 @@ As ferramentas são instaladas separadamente; o Sentinel Lab não as inclui no r
 | Ferramenta                                                          | Uso no app                                       | Download e requisito                                                                                                               |
 | ------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | [Ghidra](https://github.com/NationalSecurityAgency/ghidra/releases) | Descompilação local de PE/ELF pelo modo Headless | A versão 12.2 requer JDK 25 de 64 bits. A integração procura `support/analyzeHeadless` dentro de `GHIDRA_HOME`.                    |
-| [JADX](https://github.com/skylot/jadx/releases)                     | Java e recursos de APK/DEX                       | O bundle de Windows contém o CLI; requer Java 11+ se o bundle não incluir JRE. A integração Android ainda está em desenvolvimento. |
-| [Apktool](https://apktool.org/docs/install/)                        | Manifest, recursos e Smali de APK                | No Windows, instale o wrapper e o JAR seguindo o guia oficial. Requer Java 8+. A integração Android ainda está em desenvolvimento. |
+| [JADX](https://github.com/skylot/jadx/releases)                     | Fontes Java e recursos de APK/DEX                | O bundle de Windows contém o CLI; requer Java 11+ se o bundle não incluir JRE. Configure `JADX_HOME`.                              |
+| [Apktool](https://apktool.org/docs/install/)                        | Manifest, recursos e Smali de APK                | No Windows, instale `apktool.bat` e `apktool.jar` juntos conforme o guia. Requer Java 8+. Configure `APKTOOL_PATH` para o wrapper. |
 | [Eclipse Temurin JDK](https://adoptium.net/temurin/releases/)       | Java para executar as ferramentas                | Para Ghidra 12.2, selecione JDK 25 x64. O Java 17 detectado anteriormente nesta máquina não atende esse requisito.                 |
 
 Para habilitar Ghidra no PowerShell, extraia o pacote e aponte `GHIDRA_HOME` para a pasta extraída antes de iniciar o app:
 
 ```powershell
+$env:JAVA_HOME = 'C:\Tools\jdk-25'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $env:GHIDRA_HOME = 'C:\Tools\ghidra_12.2_PUBLIC'
+$env:JADX_HOME = 'C:\Tools\jadx'
+$env:APKTOOL_PATH = 'C:\Tools\apktool\apktool.bat'
 cargo tauri dev
 ```
 
-A integração Ghidra recebe PE/ELF selecionado pelo usuário, executa análise headless sem executar a amostra e limita a duração a 11 minutos e a saída a 1 MiB. Ela exporta pseudocódigo de até 100 funções. APK/DEX ainda não chama JADX/Apktool; a aba deixa esse estado explícito. Os resultados não recuperam o código-fonte original e podem ser incompletos.
+A aba **Descompilação** tem ações separadas: Ghidra exporta pseudocódigo de até 100 funções para PE/ELF; JADX exporta fontes Java/recursos de APK; Apktool exporta Manifest, recursos e Smali. Os resultados APK ficam numa pasta local persistente, cujo caminho e lista de arquivos aparecem no app. As ferramentas recebem o caminho do arquivo selecionado e não enviam amostras a serviços externos. Cada processo tem limite de 11 minutos; saída Android tem limite de 10.000 arquivos/256 MiB. A entrada é limitada a 64 MiB. A reconstrução não recupera o código-fonte original e o pseudocódigo pode ser incompleto.
 
 ## Segurança e limites
 
 - O app não envia amostras para serviços externos. A interface usa fontes locais e não carrega recursos remotos.
 - Não execute amostras desconhecidas. A análise dinâmica está desativada e o botão de sandbox é informativo; não há isolamento WSL2/VM implementado nesta versão.
-- SQLite, backup criptografado, integração JADX/Apktool, análise de rede e regras de detecção de malware ainda não estão implementados.
+- SQLite, backup criptografado, patching/rebuild/assinatura, análise de rede e regras de detecção de malware ainda não estão implementados.
 - Resultados são triagem técnica, não laudo nem certificação de segurança.
 - Workflows do GitHub Actions enviam o código ao GitHub quando executados. O app local não depende deles.
 

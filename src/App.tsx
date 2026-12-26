@@ -35,6 +35,14 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { analyzeArtifact, type Report } from './core/analyze';
 
 type Decompilation = { name: string; kind: string; tool: string; output: string };
+type LocalToolResult = {
+  name: string;
+  tool: string;
+  output_dir: string;
+  file_count: number;
+  total_bytes: number;
+  files: string[];
+};
 const tabs = [
   ['Visão geral', Gauge],
   ['Análise estática', FileSearch],
@@ -63,6 +71,8 @@ export default function App() {
   const [active, setActive] = useState('Visão geral'),
     [file, setFile] = useState<Report | null>(null),
     [decompilation, setDecompilation] = useState<Decompilation | null>(null),
+    [jadxResult, setJadxResult] = useState<LocalToolResult | null>(null),
+    [apktoolResult, setApktoolResult] = useState<LocalToolResult | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [noticeVisible, setNoticeVisible] = useState(true);
@@ -118,6 +128,34 @@ export default function App() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'A descompilação local falhou.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function runAndroidTool(tool: 'jadx' | 'apktool') {
+    if (!isTauri()) {
+      setError('A análise de APK com ferramentas locais só funciona na janela desktop.');
+      return;
+    }
+    setError('');
+    if (tool === 'jadx') setJadxResult(null);
+    else setApktoolResult(null);
+    setBusy(true);
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: 'Aplicativo Android', extensions: ['apk'] }],
+      });
+      if (typeof selected === 'string') {
+        const result = await invoke<LocalToolResult>(
+          tool === 'jadx' ? 'decompile_apk_jadx' : 'decode_apktool',
+          { path: selected },
+        );
+        if (tool === 'jadx') setJadxResult(result);
+        else setApktoolResult(result);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : `A execução de ${tool} falhou.`);
     } finally {
       setBusy(false);
     }
@@ -395,9 +433,13 @@ export default function App() {
               file={file}
               onAnalyze={chooseArtifact}
               onDecompile={decompileBinary}
+              onJadx={() => runAndroidTool('jadx')}
+              onApktool={() => runAndroidTool('apktool')}
               onSettings={() => setActive('Configurações')}
               onDownload={downloadReport}
               decompilation={decompilation}
+              jadxResult={jadxResult}
+              apktoolResult={apktoolResult}
             />
           )}
         </div>
@@ -423,17 +465,25 @@ function FeaturePage({
   file,
   onAnalyze,
   onDecompile,
+  onJadx,
+  onApktool,
   onSettings,
   onDownload,
   decompilation,
+  jadxResult,
+  apktoolResult,
 }: {
   active: string;
   file: Report | null;
   onAnalyze: () => void;
   onDecompile: () => void;
+  onJadx: () => void;
+  onApktool: () => void;
   onSettings: () => void;
   onDownload: () => void;
   decompilation: Decompilation | null;
+  jadxResult: LocalToolResult | null;
+  apktoolResult: LocalToolResult | null;
 }) {
   const descriptions: Record<string, { icon: LucideIcon; status: string; text: string }> = {
     Comportamento: {
@@ -484,6 +534,32 @@ function FeaturePage({
             </p>
           </div>
         )}
+        <div className="integration-grid">
+          <div className="panel integration-card">
+            <div className="panel-title">
+              <FileCode2 size={16} /> Android · JADX
+            </div>
+            <p>Gera fontes Java aproximadas e recursos extraídos do APK.</p>
+            <button className="outline-btn" onClick={onJadx}>
+              Selecionar APK e executar JADX
+            </button>
+            <p className="muted">Configure JADX_HOME para a pasta extraída do JADX.</p>
+            {jadxResult && <ToolResult result={jadxResult} />}
+          </div>
+          <div className="panel integration-card">
+            <div className="panel-title">
+              <FileArchive size={16} /> Android · Apktool
+            </div>
+            <p>Decodifica recursos, AndroidManifest e Smali para inspeção local.</p>
+            <button className="outline-btn" onClick={onApktool}>
+              Selecionar APK e executar Apktool
+            </button>
+            <p className="muted">
+              Configure APKTOOL_PATH para apktool.bat (Windows) ou apktool (Linux).
+            </p>
+            {apktoolResult && <ToolResult result={apktoolResult} />}
+          </div>
+        </div>
       </section>
     );
   }
@@ -645,6 +721,27 @@ function FeaturePage({
         )}
       </div>
     </section>
+  );
+}
+function ToolResult({ result }: { result: LocalToolResult }) {
+  return (
+    <div className="tool-result">
+      <b>{result.name}</b>
+      <p>
+        {result.file_count} arquivos · {fmt(result.total_bytes)} processados
+      </p>
+      <div className="detail">
+        <span>Pasta de saída</span>
+        <code>{result.output_dir}</code>
+      </div>
+      <ul className="string-list">
+        {result.files.map((name) => (
+          <li key={name}>
+            <code>{name}</code>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 function EmptyRoute({ onAnalyze, text }: { onAnalyze: () => void; text: string }) {

@@ -61,7 +61,8 @@ export default function App() {
   const [active, setActive] = useState('Visão geral'),
     [file, setFile] = useState<Report | null>(null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [noticeVisible, setNoticeVisible] = useState(true);
   const input = useRef<HTMLInputElement>(null);
   async function analyze(f?: File) {
     if (!f) return;
@@ -95,6 +96,17 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+  function downloadReport() {
+    if (!file) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }),
+    );
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${file.name}.analysis.json`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
   return (
     <div className="shell">
@@ -169,12 +181,12 @@ export default function App() {
           </div>
           <div className="top-actions">
             <div className="status-pill">
-              <i className="green-dot" /> AMBIENTE SEGURO
+              <i className="green-dot" /> ANÁLISE LOCAL
             </div>
-            <button className="icon-btn" title="Busca">
+            <button className="icon-btn" title="Busca ainda não implementada" disabled>
               <Search size={17} />
             </button>
-            <button className="icon-btn" title="Filtros">
+            <button className="icon-btn" title="Filtros ainda não implementados" disabled>
               <SlidersHorizontal size={17} />
             </button>
           </div>
@@ -184,7 +196,7 @@ export default function App() {
             <div>
               <div className="eyebrow">LABORATÓRIO DE ANÁLISE LOCAL</div>
               <h1>{active}</h1>
-              <p className="subtitle">Inspecione artefatos em um ambiente local controlado.</p>
+              <p className="subtitle">{pageSubtitle(active)}</p>
             </div>
             <button className="primary-btn" onClick={chooseArtifact}>
               <Plus size={17} /> Nova análise
@@ -197,147 +209,389 @@ export default function App() {
               onChange={(e) => analyze(e.target.files?.[0])}
             />
           </div>
-          <div className="notice">
-            <div className="notice-icon">
-              <ShieldCheck size={18} />
-            </div>
-            <div>
-              <b>Análises executadas localmente</b>
-              <p>
-                Os arquivos não são enviados para serviços externos. A análise dinâmica permanece
-                desativada até configurar um sandbox isolado.
-              </p>
-            </div>
-            <button onClick={() => setActive('Configurações')}>
-              Configurar sandbox <span>→</span>
-            </button>
-            <X size={16} className="notice-x" />
-          </div>
-          <div className="stats">
-            <Stat
-              icon={<FileArchive />}
-              label="Artefatos analisados"
-              value={file ? '1' : '0'}
-              detail="nesta sessão"
-            />
-            <Stat icon={<ShieldAlert />} label="Achados" value="0" detail="triagem não executada" />
-            <Stat
-              icon={<Clock3 />}
-              label="Última atividade"
-              value={file ? 'Agora' : '—'}
-              detail={file ? 'inspeção local' : 'aguardando artefato'}
-            />
-            <Stat
-              icon={<HardDrive />}
-              label="Armazenamento"
-              value={file ? fmt(file.size) : '0 B'}
-              detail="dados locais"
-            />
-          </div>
-          <div className="section-head">
-            <div>
-              <h2>Artefatos recentes</h2>
-              <p>Histórico desta sessão de trabalho</p>
-            </div>
-            <button className="text-button">
-              Ver todos <span>→</span>
-            </button>
-          </div>
-          <div className="artifact-card">
-            {file ? (
-              <div className="file-row">
-                <div className="file-type">
-                  <FileCode2 size={19} />
-                </div>
-                <div className="file-name">
-                  <b>{file.name}</b>
-                  <small>
-                    {file.kind} · {fmt(file.size)} · SHA-256 {file.sha256.slice(0, 16)}…
-                  </small>
-                </div>
-                <span className="badge">
-                  <i className="green-dot" /> INSPECIONADO
-                </span>
-                <button className="more">···</button>
-              </div>
-            ) : (
-              <div className="empty">
-                <div className="empty-icon">
-                  <FolderOpen size={24} />
-                </div>
-                <b>Nenhum artefato analisado ainda</b>
-                <p>Adicione um executável ou APK para iniciar uma inspeção estática local.</p>
-                <button className="outline-btn" onClick={chooseArtifact}>
-                  <Upload size={15} /> Selecionar arquivo
-                </button>
-              </div>
-            )}
-          </div>
           {error && <div className="error-box">{error}</div>}
           {busy && <div className="busy">Preparando inspeção local…</div>}
-          {file && (
-            <div className="details-grid">
-              <div className="panel">
-                <div className="panel-title">
-                  <Fingerprint size={16} /> Resumo do artefato
+          {active === 'Visão geral' ? (
+            <>
+              {noticeVisible && (
+                <div className="notice">
+                  <div className="notice-icon">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <b>Análises executadas localmente</b>
+                    <p>
+                      Os arquivos não são enviados para serviços externos. A análise dinâmica
+                      permanece desativada até configurar um sandbox isolado.
+                    </p>
+                  </div>
+                  <button onClick={() => setActive('Configurações')}>
+                    Configurar sandbox <span>→</span>
+                  </button>
+                  <button
+                    className="notice-x"
+                    aria-label="Fechar aviso"
+                    onClick={() => setNoticeVisible(false)}
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-                <div className="detail">
-                  <span>Formato</span>
-                  <b>{file.kind}</b>
+              )}
+              <div className="stats">
+                <Stat
+                  icon={<FileArchive />}
+                  label="Artefatos analisados"
+                  value={file ? '1' : '0'}
+                  detail="nesta sessão"
+                />
+                <Stat
+                  icon={<ShieldAlert />}
+                  label="Achados"
+                  value="0"
+                  detail="triagem não executada"
+                />
+                <Stat
+                  icon={<Clock3 />}
+                  label="Última atividade"
+                  value={file ? 'Agora' : '—'}
+                  detail={file ? 'inspeção local' : 'aguardando artefato'}
+                />
+                <Stat
+                  icon={<HardDrive />}
+                  label="Armazenamento"
+                  value={file ? fmt(file.size) : '0 B'}
+                  detail="dados locais"
+                />
+              </div>
+              <div className="section-head">
+                <div>
+                  <h2>Artefatos recentes</h2>
+                  <p>Histórico desta sessão de trabalho</p>
                 </div>
-                <div className="detail">
-                  <span>Arquitetura</span>
-                  <b>{file.arch || '—'}</b>
+                <button className="text-button" onClick={() => setActive('Relatórios')}>
+                  Abrir relatórios <span>→</span>
+                </button>
+              </div>
+              <div className="artifact-card">
+                {file ? (
+                  <div className="file-row">
+                    <div className="file-type">
+                      <FileCode2 size={19} />
+                    </div>
+                    <div className="file-name">
+                      <b>{file.name}</b>
+                      <small>
+                        {file.kind} · {fmt(file.size)} · SHA-256 {file.sha256.slice(0, 16)}…
+                      </small>
+                    </div>
+                    <span className="badge">
+                      <i className="green-dot" /> INSPECIONADO
+                    </span>
+                    <span className="badge-note">Sessão atual</span>
+                  </div>
+                ) : (
+                  <div className="empty">
+                    <div className="empty-icon">
+                      <FolderOpen size={24} />
+                    </div>
+                    <b>Nenhum artefato analisado ainda</b>
+                    <p>Adicione um executável ou APK para iniciar uma inspeção estática local.</p>
+                    <button className="outline-btn" onClick={chooseArtifact}>
+                      <Upload size={15} /> Selecionar arquivo
+                    </button>
+                  </div>
+                )}
+              </div>
+              {file && (
+                <div className="details-grid">
+                  <div className="panel">
+                    <div className="panel-title">
+                      <Fingerprint size={16} /> Resumo do artefato
+                    </div>
+                    <div className="detail">
+                      <span>Formato</span>
+                      <b>{file.kind}</b>
+                    </div>
+                    <div className="detail">
+                      <span>Arquitetura</span>
+                      <b>{file.arch || '—'}</b>
+                    </div>
+                    <div className="detail">
+                      <span>SHA-256</span>
+                      <code>{file.sha256}</code>
+                    </div>
+                  </div>
+                  <div className="panel">
+                    <div className="panel-title">
+                      <BadgeCheck size={16} /> Inspeção inicial
+                    </div>
+                    {file.findings.map((x, i) => (
+                      <div className="finding" key={i}>
+                        <span className="check">✓</span>
+                        {x}
+                      </div>
+                    ))}
+                    <small className="disclaimer">
+                      Triagem técnica, não certificação de segurança.
+                    </small>
+                  </div>
                 </div>
-                <div className="detail">
-                  <span>SHA-256</span>
-                  <code>{file.sha256}</code>
+              )}
+              <div className="section-head modules-head">
+                <div>
+                  <h2>Módulos de análise</h2>
+                  <p>Capacidades disponíveis nesta versão</p>
                 </div>
               </div>
-              <div className="panel">
-                <div className="panel-title">
-                  <BadgeCheck size={16} /> Inspeção inicial
-                </div>
-                {file.findings.map((x, i) => (
-                  <div className="finding" key={i}>
-                    <span className="check">✓</span>
-                    {x}
+              <div className="modules">
+                {modules.map(([Icon, title, desc, status]) => (
+                  <div className="module" key={title}>
+                    <div className="module-icon">
+                      <Icon size={18} />
+                    </div>
+                    <span className="module-status">{status}</span>
+                    <b>{title}</b>
+                    <p>{desc}</p>
                   </div>
                 ))}
-                <small className="disclaimer">
-                  Triagem técnica, não certificação de segurança.
-                </small>
               </div>
-            </div>
+              <footer>
+                <span>
+                  <LockKeyhole size={13} /> 100% local · nenhum upload
+                </span>
+                <span>
+                  <Terminal size={13} /> Sentinel Lab · versão inicial
+                </span>
+              </footer>
+            </>
+          ) : (
+            <FeaturePage
+              active={active}
+              file={file}
+              onAnalyze={chooseArtifact}
+              onSettings={() => setActive('Configurações')}
+              onDownload={downloadReport}
+            />
           )}
-          <div className="section-head modules-head">
-            <div>
-              <h2>Módulos de análise</h2>
-              <p>Capacidades disponíveis nesta versão</p>
-            </div>
-          </div>
-          <div className="modules">
-            {modules.map(([Icon, title, desc, status]) => (
-              <div className="module" key={title}>
-                <div className="module-icon">
-                  <Icon size={18} />
-                </div>
-                <span className="module-status">{status}</span>
-                <b>{title}</b>
-                <p>{desc}</p>
-              </div>
-            ))}
-          </div>
-          <footer>
-            <span>
-              <LockKeyhole size={13} /> 100% local · nenhum upload
-            </span>
-            <span>
-              <Terminal size={13} /> Sentinel Lab · versão inicial
-            </span>
-          </footer>
         </div>
       </main>
+    </div>
+  );
+}
+function pageSubtitle(page: string) {
+  const subtitles: Record<string, string> = {
+    'Visão geral': 'Acompanhe a sessão e inicie uma inspeção local.',
+    'Análise estática': 'Inspeção local básica de formato, hash e strings.',
+    Descompilação: 'Visualização de assembly e pseudocódigo ainda não disponível.',
+    Comportamento: 'Execução dinâmica permanece desativada sem sandbox isolado.',
+    Rede: 'Análise de tráfego ainda não está implementada.',
+    Ameaças: 'Triagem inicial sem veredito automático de malware.',
+    Relatórios: 'Consulte ou exporte o resultado da sessão atual.',
+    Configurações: 'Limites e políticas locais desta versão.',
+  };
+  return subtitles[page] ?? 'Área ainda não implementada.';
+}
+function FeaturePage({
+  active,
+  file,
+  onAnalyze,
+  onSettings,
+  onDownload,
+}: {
+  active: string;
+  file: Report | null;
+  onAnalyze: () => void;
+  onSettings: () => void;
+  onDownload: () => void;
+}) {
+  const descriptions: Record<string, { icon: LucideIcon; status: string; text: string }> = {
+    Descompilação: {
+      icon: FileCode2,
+      status: 'Planejado',
+      text: 'Ghidra para PE/ELF e JADX/Apktool para APK/DEX ainda não estão conectados. Esta tela não gera pseudocódigo nem altera binários.',
+    },
+    Comportamento: {
+      icon: Activity,
+      status: 'Desativado',
+      text: 'O Sentinel Lab não executa amostras nesta versão. Não há integração ativa com WSL2, VM ou emulador Android.',
+    },
+    Rede: {
+      icon: Network,
+      status: 'Planejado',
+      text: 'Importação de PCAP, extração de indicadores e visualização de conexões ainda não estão disponíveis.',
+    },
+  };
+  if (active === 'Análise estática' || active === 'Ameaças') {
+    return (
+      <section className="route-page" aria-label={active}>
+        <div className="route-toolbar">
+          <div>
+            <h2>{active === 'Ameaças' ? 'Resultado de triagem' : 'Artefato inspecionado'}</h2>
+            <p>
+              {active === 'Ameaças'
+                ? 'Sem classificação automática de risco.'
+                : 'O arquivo é processado localmente e não é executado.'}
+            </p>
+          </div>
+          <button className="primary-btn" onClick={onAnalyze}>
+            <Plus size={16} /> Nova análise
+          </button>
+        </div>
+        {file ? (
+          <div className="panel route-panel">
+            <div className="panel-title">
+              <Fingerprint size={16} /> {file.name}
+            </div>
+            <div className="detail">
+              <span>Formato</span>
+              <b>{file.kind}</b>
+            </div>
+            <div className="detail">
+              <span>Tamanho</span>
+              <b>{fmt(file.size)}</b>
+            </div>
+            <div className="detail">
+              <span>Arquitetura</span>
+              <b>{file.arch || 'Não identificada'}</b>
+            </div>
+            <div className="detail">
+              <span>SHA-256</span>
+              <code>{file.sha256}</code>
+            </div>
+            <h3>Observações da inspeção</h3>
+            {file.findings.map((finding, index) => (
+              <div className="finding" key={`${finding}-${index}`}>
+                {finding}
+              </div>
+            ))}
+            {active === 'Análise estática' && (
+              <>
+                <h3>Strings extraídas ({file.strings.length})</h3>
+                {file.strings.length ? (
+                  <ul className="string-list">
+                    {file.strings.slice(0, 100).map((value, index) => (
+                      <li key={`${index}-${value}`}>
+                        <code>{value}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">Nenhuma string ASCII retornada pelo analisador.</p>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          <EmptyRoute
+            onAnalyze={onAnalyze}
+            text="Selecione um arquivo para ver os dados desta área."
+          />
+        )}
+      </section>
+    );
+  }
+  if (active === 'Relatórios') {
+    return (
+      <section className="route-page" aria-label="Relatórios">
+        <div className="route-toolbar">
+          <div>
+            <h2>Relatório da sessão</h2>
+            <p>O relatório existe apenas enquanto esta janela está aberta.</p>
+          </div>
+          {file && (
+            <button className="outline-btn" onClick={onDownload}>
+              <Archive size={15} /> Baixar JSON
+            </button>
+          )}
+        </div>
+        {file ? (
+          <div className="panel route-panel">
+            <div className="panel-title">
+              <Archive size={16} /> {file.name}
+            </div>
+            <p>
+              Formato: {file.kind} · Tamanho: {fmt(file.size)}
+            </p>
+            <p>
+              SHA-256: <code>{file.sha256}</code>
+            </p>
+            <p>
+              {file.findings.length} observações · {file.strings.length} strings
+            </p>
+            <button className="text-button" onClick={onDownload}>
+              Exportar relatório JSON →
+            </button>
+          </div>
+        ) : (
+          <EmptyRoute
+            onAnalyze={onAnalyze}
+            text="Faça uma inspeção para gerar um relatório exportável."
+          />
+        )}
+      </section>
+    );
+  }
+  if (active === 'Configurações') {
+    return (
+      <section className="route-page" aria-label="Configurações">
+        <h2>Políticas desta versão</h2>
+        <div className="settings-grid">
+          <div className="panel">
+            <div className="panel-title">
+              <LockKeyhole size={16} /> Privacidade
+            </div>
+            <p>
+              O app não envia artefatos a serviços externos. Não há banco de dados nesta versão;
+              resultados ficam somente na memória da sessão.
+            </p>
+          </div>
+          <div className="panel">
+            <div className="panel-title">
+              <HardDrive size={16} /> Limites
+            </div>
+            <p>Limite atual de entrada: 64 MiB por arquivo. A leitura é local e limitada.</p>
+          </div>
+          <div className="panel">
+            <div className="panel-title">
+              <ShieldAlert size={16} /> Execução dinâmica
+            </div>
+            <p>Desativada. Nenhuma amostra é executada ou isolada pelo app nesta versão.</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+  const item = descriptions[active as keyof typeof descriptions];
+  const Icon = item.icon;
+  return (
+    <section className="route-page" aria-label={active}>
+      <div className="panel feature-card">
+        <div className="module-icon">
+          <Icon size={20} />
+        </div>
+        <span className="module-status">{item.status}</span>
+        <h2>{active}</h2>
+        <p>{item.text}</p>
+        {active === 'Comportamento' && (
+          <button className="outline-btn" onClick={onSettings}>
+            Ver limites de segurança
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+function EmptyRoute({ onAnalyze, text }: { onAnalyze: () => void; text: string }) {
+  return (
+    <div className="empty route-empty">
+      <div className="empty-icon">
+        <FolderOpen size={24} />
+      </div>
+      <b>Nenhum artefato nesta sessão</b>
+      <p>{text}</p>
+      <button className="outline-btn" onClick={onAnalyze}>
+        <Upload size={15} /> Selecionar arquivo
+      </button>
     </div>
   );
 }

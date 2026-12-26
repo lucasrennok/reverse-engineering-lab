@@ -2,24 +2,24 @@
 
 ## Resultado executivo
 
-O projeto nesta pasta é um MVP de inspeção inicial, não a plataforma completa descrita no escopo. A aba “Descompilação” ainda não descompila; seleção de módulo troca o título, sem uma tela funcional específica por módulo. O relatório de cobertura mede somente o código existente e testado; não mede recursos ainda não implementados.
+O projeto nesta pasta é um MVP de inspeção inicial, não a plataforma completa descrita no escopo. As abas agora exibem telas e estados próprios; a navegação não representa a implementação dos módulos avançados. A aba “Descompilação” ainda não descompila. O relatório de cobertura mede somente o código existente e testado; não mede recursos ainda não implementados.
 
 ## Testes frontend
 
-Última execução: 19 testes Vitest passaram. Cobertura medida com V8:
+Última execução: 26 testes Vitest passaram. Cobertura medida com V8:
 
 | Métrica    | Resultado | Meta configurada |
 | ---------- | --------: | ---------------: |
-| Statements |      100% |              90% |
-| Branches   |    97,82% |              90% |
+| Statements |    98,78% |              90% |
+| Branches   |    96,25% |              90% |
 | Functions  |      100% |              90% |
 | Lines      |      100% |              90% |
 
-Os testes exercitam navegação atual, seletor nativo e fallback de navegador, cancelamento/erro do seletor, relatório, limite de tamanho e identificação de formato no fallback. Isso não cobre Ghidra/JADX, análise dinâmica, persistência, relatórios exportados ou integração real com Windows/Android/Linux porque esses módulos não existem ainda.
+Os testes exercitam telas de navegação, aviso dispensável, seletor nativo e fallback de navegador, cancelamento/erro do seletor, exportação JSON em memória, limite de tamanho e identificação de formato. Isso não cobre Ghidra/JADX, análise dinâmica, persistência ou integração real com Windows/Android/Linux porque esses módulos ainda não existem.
 
 ## Build e qualidade
 
-- `npm run build`: passou (bundle JavaScript 166,63 kB; gzip 52,40 kB).
+- `npm run build`: passou (bundle JavaScript 172,87 kB; gzip 53,97 kB).
 - `npm run lint`: passou.
 - `npm run format:check`: passou.
 - `npm audit --audit-level=high`: zero vulnerabilidades reportadas no conjunto npm.

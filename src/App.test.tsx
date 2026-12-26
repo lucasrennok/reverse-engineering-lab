@@ -28,11 +28,48 @@ describe('Sentinel Lab UI', () => {
     expect(screen.getByText('Workspace local')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Ameaças/ }));
     expect(screen.getByRole('heading', { name: 'Ameaças' })).toBeTruthy();
+    expect(screen.getByText('Sem classificação automática de risco.')).toBeTruthy();
+    expect(screen.queryByText('Módulos de análise')).toBeNull();
+  });
+
+  it('renders different content for each navigation destination', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Descompilação' }));
+    expect(screen.getByText(/Ghidra para PE\/ELF/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Comportamento' }));
+    expect(screen.getByText(/não executa amostras nesta versão/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Rede' }));
+    expect(screen.getByText(/Importação de PCAP/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Análise estática' }));
+    expect(screen.getByText('Nenhum artefato nesta sessão')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Relatórios' }));
+    expect(screen.getByText(/relatório exportável/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Visão geral' }));
+    expect(screen.getByText('Módulos de análise')).toBeTruthy();
   });
 
   it('opens the settings destination from the sandbox notice', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Configurar sandbox/ }));
+    expect(screen.getByRole('heading', { name: 'Configurações' })).toBeTruthy();
+  });
+
+  it('can dismiss the security notice', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar aviso' }));
+    expect(screen.queryByText('Análises executadas localmente')).toBeNull();
+  });
+
+  it('opens reports from the overview shortcut', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Abrir relatórios/ }));
+    expect(screen.getByRole('heading', { name: 'Relatórios' })).toBeTruthy();
+  });
+
+  it('opens settings from the behavior safety link', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Comportamento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ver limites de segurança' }));
     expect(screen.getByRole('heading', { name: 'Configurações' })).toBeTruthy();
   });
 
@@ -102,6 +139,71 @@ describe('Sentinel Lab UI', () => {
     expect(screen.getAllByText(/PE\/EXE/).length).toBeGreaterThan(0);
     expect(screen.getByText('4.0 KB')).toBeTruthy();
     expect(screen.getByText('hash local')).toBeTruthy();
+  });
+
+  it('shows extracted strings in the static analysis route', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(open).mockResolvedValueOnce('C:\\samples\\strings.exe');
+    vi.mocked(invoke).mockResolvedValueOnce({
+      name: 'strings.exe',
+      kind: 'PE/EXE',
+      size: 512,
+      sha256: 'd'.repeat(64),
+      findings: ['Cabecalho PE identificado'],
+      strings: ['hello-local-string'],
+      arch: 'x86_64',
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Nova análise/ }));
+    await waitFor(() => expect(screen.getByText('Cabecalho PE identificado')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Análise estática' }));
+    expect(screen.getByText('Strings extraídas (1)')).toBeTruthy();
+    expect(screen.getByText('hello-local-string')).toBeTruthy();
+  });
+
+  it('shows empty strings and missing architecture safely, and keeps threat status contextual', async () => {
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(open).mockResolvedValueOnce('C:\\samples\\minimal.elf');
+    vi.mocked(invoke).mockResolvedValueOnce({
+      name: 'minimal.elf',
+      kind: 'ELF',
+      size: 0,
+      sha256: 'e'.repeat(64),
+      findings: [],
+      strings: [],
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Nova análise/ }));
+    await waitFor(() => expect(screen.getByText('minimal.elf')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Análise estática' }));
+    expect(screen.getByText('Não identificada')).toBeTruthy();
+    expect(screen.getByText('Nenhuma string ASCII retornada pelo analisador.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Ameaças/ }));
+    expect(screen.getByText('Sem classificação automática de risco.')).toBeTruthy();
+  });
+
+  it('exports the current report as JSON', async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('browser mode'));
+    const createObjectURL = URL.createObjectURL;
+    const revokeObjectURL = URL.revokeObjectURL;
+    const createSpy = vi.fn(() => 'blob:local-report');
+    const revokeSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createSpy });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeSpy });
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      const { container } = render(<App />);
+      selectFile(container, 'report.apk');
+      await waitFor(() => expect(screen.getByText('report.apk')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'Relatórios' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Baixar JSON' }));
+      expect(createSpy).toHaveBeenCalledOnce();
+      expect(revokeSpy).toHaveBeenCalledWith('blob:local-report');
+      expect(anchorClick).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    }
   });
 
   it('shows the browser fallback when the Tauri command is unavailable', async () => {

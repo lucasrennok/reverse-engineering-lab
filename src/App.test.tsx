@@ -370,7 +370,7 @@ it('todas as páginas abrem e mostram o conteúdo', async () => {
   };
 
   await visit(/^Textos/);
-  await mouse.click(await screen.findByRole('option', { name: /exemplo\.com/ }));
+  await mouse.click(await screen.findByRole('option', { name: /^http:\/\/exemplo\.com/ }));
   expect(await screen.findByRole('button', { name: 'confere' })).toBeTruthy();
 
   await visit(/^Bytes/);

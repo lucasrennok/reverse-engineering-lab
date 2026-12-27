@@ -39,16 +39,18 @@ As ferramentas são instaladas separadamente; o Sentinel Lab não as inclui no r
 | [Apktool](https://apktool.org/docs/install/)                        | Manifest, recursos e Smali de APK                | No Windows, instale `apktool.bat` e `apktool.jar` juntos conforme o guia. Requer Java 8+. Configure `APKTOOL_PATH` para o wrapper. |
 | [Eclipse Temurin JDK](https://adoptium.net/temurin/releases/)       | Java para executar as ferramentas                | Para Ghidra 12.2, selecione JDK 25 x64. O Java 17 detectado anteriormente nesta máquina não atende esse requisito.                 |
 
-Para habilitar Ghidra no PowerShell, extraia o pacote e aponte `GHIDRA_HOME` para a pasta extraída antes de iniciar o app:
+Configure os caminhos no PowerShell antes de iniciar o app. `JAVA_HOME` aponta para a pasta do JDK acima de `bin`; `JADX_HOME` pode apontar para a instalação GUI do JADX, que inclui o JAR CLI em `app`; `APKTOOL_PATH` aceita o wrapper `.bat` ou a pasta que o contém:
 
 ```powershell
-$env:JAVA_HOME = 'C:\Tools\jdk-25'
+$env:JAVA_HOME = 'C:\Users\Lucas\AppData\Local\Programs\Eclipse Adoptium\jdk-25.0.5.10002-hotspot'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
-$env:GHIDRA_HOME = 'C:\Tools\ghidra_12.2_PUBLIC'
-$env:JADX_HOME = 'C:\Tools\jadx'
-$env:APKTOOL_PATH = 'C:\Tools\apktool\apktool.bat'
+$env:GHIDRA_HOME = 'D:\ghidra_12.2_PUBLIC'
+$env:JADX_HOME = 'C:\Program Files\jadx-gui'
+$env:APKTOOL_PATH = 'D:\apktool\apktool.bat'
 cargo tauri dev
 ```
+
+Quando `JADX_HOME` aponta para o instalador GUI do JADX, o app executa `jadx.cli.JadxCLI` pelo JAR incluído e usa `JAVA_HOME`/`PATH` para localizar Java. A janela GUI não precisa ser aberta.
 
 A aba **Descompilação** tem ações separadas: Ghidra exporta pseudocódigo de até 100 funções para PE/ELF; JADX exporta fontes Java/recursos de APK; Apktool exporta Manifest, recursos e Smali. Os resultados APK ficam numa pasta local persistente, cujo caminho e lista de arquivos aparecem no app. As ferramentas recebem o caminho do arquivo selecionado e não enviam amostras a serviços externos. Cada processo tem limite de 11 minutos; saída Android tem limite de 10.000 arquivos/256 MiB. A entrada é limitada a 64 MiB. A reconstrução não recupera o código-fonte original e o pseudocódigo pode ser incompleto.
 

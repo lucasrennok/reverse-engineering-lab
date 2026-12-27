@@ -191,6 +191,22 @@ fn run_apk_tool(
             output_dir.to_string_lossy().into_owned(),
         ]
     };
+    let (executable, arguments) = if tool == "jadx"
+        && executable
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
+    {
+        let java = find_java()?;
+        let mut java_arguments = vec![
+            "-cp".to_string(),
+            executable.to_string_lossy().into_owned(),
+            "jadx.cli.JadxCLI".to_string(),
+        ];
+        java_arguments.extend(arguments);
+        (java, java_arguments)
+    } else {
+        (executable, arguments)
+    };
     let mut command = build_local_tool_command(&executable, &arguments, &workspace.0, &log_path)?;
     run_limited_tool(&mut command, &output_dir, &log_path)?;
     let (file_count, total_bytes, files) = directory_summary(&output_dir)?;
@@ -370,6 +386,23 @@ fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
                 }
             }
         }
+        if tool == "jadx" {
+            let app_dir = path.join("app");
+            if let Ok(entries) = fs::read_dir(app_dir) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path();
+                    let is_jadx_bundle = candidate
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.starts_with("jadx-gui-") && name.ends_with("-all.jar")
+                        });
+                    if is_jadx_bundle {
+                        return Ok(candidate);
+                    }
+                }
+            }
+        }
         return Err(format!(
             "{tool} não foi encontrado no caminho definido por {environment}"
         ));
@@ -385,6 +418,26 @@ fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
     Err(format!(
         "{tool} não foi localizado. Instale a ferramenta e configure {environment}."
     ))
+}
+
+fn find_java() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    let executable_name = "java.exe";
+    #[cfg(not(target_os = "windows"))]
+    let executable_name = "java";
+    if let Some(home) = std::env::var_os("JAVA_HOME") {
+        let candidate = PathBuf::from(home).join("bin").join(executable_name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    for directory in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        let candidate = directory.join(executable_name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err("Java não foi localizado. Configure JAVA_HOME ou adicione java ao PATH.".into())
 }
 
 fn build_local_tool_command(

@@ -1,9 +1,13 @@
+[workspace]
+members = ["engine"]
+
 [package]
 name = "sentinel-lab"
-version = "0.1.0"
-description = "Workbench local de engenharia reversa"
-authors = ["Sentinel Lab"]
+version = "0.2.0"
+description = "Laboratório local de engenharia reversa"
+authors = ["lucasrennok"]
 edition = "2021"
+publish = false
 
 [lib]
 name = "sentinel_lab_lib"
@@ -13,8 +17,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sentinel-engine = { path = "engine", version = "0.2.0" }
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.sentinel-engine]
+opt-level = 2

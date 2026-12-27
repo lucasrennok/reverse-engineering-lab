@@ -13,7 +13,9 @@
 
 - Ferramentas externas têm suas próprias falhas. Mantenha-as atualizadas.
 - Itens abertos de dentro de um APK e saídas das ferramentas ficam em disco e podem ser detectados pelo antivírus.
-- Para amostras suspeitas, use uma máquina virtual sem rede.
+- Para rodar amostras suspeitas, siga [estas recomendações](README.md#executar-uma-amostra-com-segurança).
+- Os botões de IA só copiam texto. O que você cola em outro serviço sai do controle do app.
+- A chave que assina APKs remontados (`chave-de-teste.key`, na pasta de dados) serve só para testes. Não a use para publicar.
 - `npm run bridge` abre o motor em `127.0.0.1` só para desenvolvimento e aceita pedidos apenas da interface local. Não deixe rodando.
 
 ## Relatar uma falha

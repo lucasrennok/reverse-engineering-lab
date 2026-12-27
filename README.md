@@ -22,6 +22,16 @@ A ideia central é que tudo leva a tudo. Um sinal leva à importação, a import
 
 A faixa no topo é o arquivo inteiro, do primeiro ao último byte: a cor diz o que há em cada trecho, a altura é a entropia e o vermelho indica conteúdo compactado ou cifrado. Clique nela para ir até lá.
 
+### Modificar um programa
+
+**APK:** extraia com o Apktool na página Código, abra um método e clique em **Editar no Smali** (ou edite um XML). Depois, **Remontar APK** e **Salvar APK**. O app já alinha e assina com uma chave de teste criada no seu computador, para Android 7 ou mais novo. O app original precisa ser desinstalado antes, porque a assinatura é outra.
+
+**EXE, DLL e ELF:** não há como recompilar o C recuperado pelo Ghidra. A alteração é feita direto no arquivo: anular uma instrução ou inverter um salto na página Código, **Trocar texto** na página Textos ou editar bytes. Depois, **Salvar cópia alterada**. Se o programa for assinado, a assinatura digital deixa de valer.
+
+### Entender com uma IA
+
+**Copiar função** (página Código) e **Copiar resumo para IA** (Resumo) copiam o código, o contexto e as perguntas prontas para colar na IA que você usa. O app não envia nada sozinho e remove do texto chaves de formato conhecido, mas o resto do conteúdo vai junto: não use com arquivos confidenciais. Confira a resposta no código, porque a IA pode errar.
+
 ### Regras YARA
 
 Clique em **Usar em regra** nas páginas Textos, Código ou Bytes para separar trechos e depois em **Criar regra com eles**. Trechos de código já saem com `??` nos endereços que mudam a cada compilação. As regras salvas rodam em todo arquivo aberto e aparecem no Resumo e no relatório. Em APK, a busca também passa pelo DEX e pelo manifesto.
@@ -68,8 +78,22 @@ O app procura todas ao abrir: variáveis de ambiente, PATH, raiz dos discos, Arq
 - A análise é estática. O app não executa amostras e não substitui um antivírus: os sinais são indícios, não um veredito.
 - Código recuperado é uma aproximação. Nomes, tipos e comentários do original não voltam.
 - Em ARM de 32 bits o assembly aparece, mas sem referências cruzadas.
-- O APK remontado sai sem assinatura; o Android só instala depois de assinado.
+- O APK remontado usa uma chave de teste. Apps que conferem a própria assinatura podem se recusar a abrir.
 - Analise só arquivos que você tem direito de estudar. Para amostras suspeitas, use uma máquina virtual.
+
+## Executar uma amostra com segurança
+
+O app só faz análise estática. Se você precisar ver o programa rodando, faça em uma máquina virtual completa (VMware, VirtualBox ou Hyper-V), nunca no seu computador:
+
+1. Crie uma máquina só para isso, sem suas contas, senhas ou arquivos.
+2. Instale as ferramentas (x64dbg, Procmon, Wireshark, Frida) e tire um snapshot limpo.
+3. Desligue a rede. Se a amostra precisar dela, use uma rede só entre máquinas virtuais, com o INetSim ou o FakeNet respondendo no lugar da internet.
+4. Desligue pastas compartilhadas, área de transferência, arrastar e soltar e a passagem de dispositivos USB.
+5. Leve a amostra em um ZIP com senha, para ela não abrir por engano no caminho.
+6. Rode, anote e volte ao snapshot limpo. Não reaproveite a máquina depois da execução.
+7. Mantenha o programa de virtualização atualizado. O isolamento reduz muito o risco, mas falhas que permitem escapar existem.
+
+**Docker e WSL não substituem uma máquina virtual.** Contêineres dividem o kernel com o sistema em que rodam, e o WSL enxerga os discos do Windows. Além disso, um EXE não roda em um contêiner Linux. Para APK, use um emulador Android sem conta do Google.
 
 ## Estrutura
 
@@ -87,6 +111,7 @@ src-tauri/
     src/rules.rs         regras dos sinais
     src/yara.rs          regras YARA e trechos prontos
     src/compare.rs       comparação entre versões
+    src/prompt.rs        texto pronto para colar em uma IA
     src/tools.rs         detecção e comandos das ferramentas
     src/jobs.rs          processos em segundo plano
 ```

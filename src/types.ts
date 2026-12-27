@@ -1,0 +1,243 @@
+export type Page =
+  | 'inicio'
+  | 'resumo'
+  | 'codigo'
+  | 'textos'
+  | 'importacoes'
+  | 'bytes'
+  | 'pacote'
+  | 'relatorio'
+  | 'tarefas'
+  | 'erros'
+  | 'configuracoes';
+
+/** Um lugar do app. Tudo que é clicável leva a um destes, e o histórico guarda a sequência. */
+export type Place = {
+  page: Page;
+  /** Função ou importação. */
+  id?: string;
+  /** Instrução dentro da função. */
+  at?: string;
+  index?: number;
+  offset?: number;
+  tool?: string;
+  path?: string;
+  line?: number;
+  find?: string;
+  category?: string;
+  entry?: string;
+};
+
+export type AppError = {
+  area: string;
+  message: string;
+  detail: string;
+  hint: string;
+  page: string;
+};
+
+export type Settings = {
+  theme: 'dark' | 'light' | 'system';
+  codeSize: number;
+  reopenLast: boolean;
+  maxFileMb: number;
+  minString: number;
+  toolMinutes: number;
+  threads: number;
+  javaMemoryMb: number;
+  ghidraFunctions: number;
+  jadxDeobfuscate: boolean;
+  paths: Record<string, string>;
+};
+
+export type Fact = { label: string; value: string; tone: '' | 'bom' | 'ruim'; help: string };
+export type Area = 'code' | 'data' | 'resource' | 'import' | 'other';
+export type Section = {
+  name: string;
+  va: string;
+  vsize: number;
+  offset: number;
+  size: number;
+  perms: string;
+  entropy: number;
+  area: Area;
+};
+export type Evidence = {
+  label: string;
+  kind: 'import' | 'string' | 'section' | 'package';
+  target: string;
+};
+export type Level = 'alto' | 'atencao' | 'info';
+export type Finding = {
+  title: string;
+  level: Level;
+  topic: string;
+  explain: string;
+  evidence: Evidence[];
+};
+export type MapCell = { offset: number; entropy: number; area: Area; name: string };
+export type Kind = 'pe' | 'dotnet' | 'elf' | 'apk' | 'dex' | 'jar' | 'zip' | 'raw';
+
+export type Sample = {
+  name: string;
+  path: string;
+  kind: Kind;
+  kindLabel: string;
+  size: number;
+  md5: string;
+  sha1: string;
+  sha256: string;
+  facts: Fact[];
+  protections: Fact[];
+  sections: Section[];
+  findings: Finding[];
+  map: MapCell[];
+  warnings: string[];
+  canPatch: boolean;
+  entry: string | null;
+  counts: {
+    functions: number;
+    strings: number;
+    imports: number;
+    exports: number;
+    entries: number;
+    decompiled: number;
+  };
+  /** Ferramentas com pasta de saída pronta. */
+  outputs: string[];
+  /** Ferramentas que servem para este tipo de arquivo. */
+  tools: string[];
+  notes: string;
+  patches: number;
+  parent: { name: string; path: string; entry: string } | null;
+};
+
+export type Recent = {
+  sha256: string;
+  name: string;
+  path: string;
+  kind: string;
+  size: number;
+  openedAt: number;
+  exists: boolean;
+  parent: string | null;
+  work: number;
+  patches: number;
+};
+
+export type Tool = {
+  id: string;
+  name: string;
+  purpose: string;
+  site: string;
+  state: 'ok' | 'falta' | 'problema';
+  path: string;
+  version: string;
+  source: 'manual' | 'automatico';
+  message: string;
+};
+
+export type Job = {
+  id: number;
+  tool: string;
+  label: string;
+  sample: string;
+  sampleName: string;
+  state: 'rodando' | 'pronto' | 'falhou' | 'cancelado';
+  started: number;
+  ended: number;
+  percent: number | null;
+  message: string;
+  error: AppError | null;
+  log: string[];
+};
+
+export type Event = AppError & {
+  id: number;
+  time: number;
+  level: 'erro' | 'aviso' | 'info';
+  sample: string;
+  count: number;
+};
+
+export type FunctionItem = {
+  id: string;
+  name: string;
+  group: string;
+  size: number;
+  mark: boolean;
+  code: boolean;
+};
+export type Target = {
+  kind: 'function' | 'import' | 'string' | 'address' | 'local';
+  id: string;
+  label: string;
+};
+export type Line = {
+  at: string;
+  offset: number;
+  bytes: string;
+  op: string;
+  args: string;
+  flow: '' | 'call' | 'jump' | 'branch' | 'ret';
+  target: Target | null;
+  changed: boolean;
+  comment: string | null;
+  /** Chave do comentário desta instrução. */
+  note: string;
+};
+export type User = { id: string; at: string; name: string; group: string; count: number };
+export type Pseudo = { tool: 'ghidra' | 'jadx'; code: string; path?: string; line?: number | null };
+export type FunctionDetail = {
+  id: string;
+  name: string;
+  originalName: string;
+  group: string;
+  size: number;
+  origin: string;
+  signature: string | null;
+  comment: string | null;
+  mark: boolean;
+  lines: Line[];
+  truncated: boolean;
+  callers: User[];
+  calls: Target[];
+  strings: Target[];
+  pseudo: Pseudo | null;
+};
+
+export type TextItem = {
+  index: number;
+  value: string;
+  category: string;
+  source: string;
+  offset: number | null;
+  address: string | null;
+  uses: number;
+};
+export type TextDetail = Omit<TextItem, 'uses'> & { users: User[] };
+export type ImportItem = { id: string; library: string; name: string; uses: number };
+export type ExportItem = { id: string; name: string };
+
+export type Component = {
+  kind: string;
+  name: string;
+  exported: boolean;
+  permission: string;
+  actions: string[];
+  links: string[];
+};
+export type PackageInfo = {
+  id: string;
+  manifest: string;
+  permissions: { name: string; sensitive: boolean; explain: string }[];
+  components: Component[];
+  entries: { name: string; size: number; packed: number }[];
+};
+
+export type SearchHit = {
+  group: string;
+  title: string;
+  detail: string;
+  go: Place | { address: string };
+};

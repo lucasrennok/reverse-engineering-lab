@@ -1,451 +1,395 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { invoke, isTauri } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
+import { call, pickFile } from './api';
+import { AppProvider } from './store';
+import type { Sample, Settings, Tool } from './types';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => false) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
+vi.mock('./api', async (original) => ({
+  ...(await original<typeof import('./api')>()),
+  call: vi.fn(),
+  pickFile: vi.fn(),
+  pickFolder: vi.fn(),
+  pickSave: vi.fn(),
+}));
 
-const report = {
-  name: 'sample.apk',
-  kind: 'APK',
-  size: 8192,
-  sha256: 'a'.repeat(64),
-  findings: ['APK reconhecido'],
-  strings: ['https://cdn.example.com/update.apk', 'powershell -enc payload'],
-  arch: 'DEX',
+const settings: Settings = {
+  theme: 'dark',
+  codeSize: 13,
+  reopenLast: true,
+  maxFileMb: 512,
+  minString: 5,
+  toolMinutes: 30,
+  threads: 0,
+  javaMemoryMb: 0,
+  ghidraFunctions: 2000,
+  jadxDeobfuscate: false,
+  paths: {},
+};
+const sample: Sample = {
+  name: 'teste.exe',
+  path: 'C:\\teste.exe',
+  kind: 'pe',
+  kindLabel: 'Executável Windows (PE)',
+  size: 2048,
+  md5: 'm',
+  sha1: 's',
+  sha256: 'h',
+  facts: [{ label: 'Arquitetura', value: 'x86-64', tone: '', help: '' }],
+  protections: [],
+  sections: [
+    {
+      name: '.text',
+      va: '0x401000',
+      vsize: 512,
+      offset: 512,
+      size: 512,
+      perms: 'r-x',
+      entropy: 6,
+      area: 'code',
+    },
+  ],
+  findings: [
+    {
+      title: 'Abre outros programas',
+      level: 'atencao',
+      topic: 'Execução',
+      explain: 'Explicação',
+      evidence: [{ label: 'CreateProcessW', kind: 'import', target: '0x402000' }],
+    },
+  ],
+  map: [{ offset: 0, entropy: 5, area: 'code', name: '.text' }],
+  warnings: [],
+  canPatch: true,
+  entry: '0x401000',
+  counts: { functions: 1, strings: 1, imports: 1, exports: 0, entries: 0, decompiled: 0 },
+  outputs: [],
+  tools: ['ghidra'],
+  notes: '',
+  patches: 0,
+  parent: null,
+};
+const ghidra: Tool = {
+  id: 'ghidra',
+  name: 'Ghidra',
+  purpose: 'Pseudocódigo',
+  site: '',
+  state: 'ok',
+  path: 'D:\\ghidra',
+  version: '12.2',
+  source: 'automatico',
+  message: '',
+};
+const user = { id: '0x401000', at: '0x401004', name: 'confere', group: '.text', count: 1 };
+const line = {
+  at: '0x401004',
+  offset: 516,
+  bytes: '7405',
+  op: 'je',
+  args: '0x40100b',
+  flow: 'branch',
+  target: null,
+  changed: false,
+  comment: null,
+  note: '0x401004',
 };
 
-function seedSession(currentReport = report, path: string | null = 'C:\\samples\\sample.apk') {
-  localStorage.setItem(
-    'sentinel.session.v2',
-    JSON.stringify({
-      report: currentReport,
-      path,
-      decompilation: null,
-      jadx: null,
-      apktool: null,
-    }),
-  );
-}
-function nav(label: string) {
-  return within(screen.getByRole('navigation', { name: 'Navegação principal' })).getByRole(
-    'button',
-    {
-      name: label,
-    },
-  );
-}
-function browserFileInput(container: HTMLElement) {
-  const element = container.querySelector('input[type="file"]');
-  if (!(element instanceof HTMLInputElement)) throw new Error('File input was not rendered');
-  return element;
-}
+let answers: Record<string, unknown>;
+const sent = (command: string) =>
+  vi
+    .mocked(call)
+    .mock.calls.filter(([name]) => name === command)
+    .map(([, args]) => args);
 
+beforeEach(() => {
+  // O jsdom não implementa rolagem.
+  Element.prototype.scrollIntoView = () => {};
+  answers = {
+    start: {
+      settings,
+      defaults: settings,
+      dataDir: '/dados',
+      version: '0.2.0',
+      recents: [],
+      current: null,
+    },
+    detectTools: [ghidra],
+    events: [],
+    jobs: [],
+    recents: [],
+    open: sample,
+    summary: sample,
+    functions: {
+      total: 1,
+      items: [
+        { id: '0x401000', name: 'confere', group: '.text', size: 9, mark: false, code: false },
+      ],
+    },
+    function: {
+      id: '0x401000',
+      name: 'confere',
+      originalName: 'sub_401000',
+      group: '.text',
+      size: 9,
+      origin: 'símbolo',
+      signature: null,
+      comment: null,
+      mark: false,
+      lines: [line],
+      truncated: false,
+      callers: [],
+      calls: [],
+      strings: [],
+      pseudo: null,
+    },
+    imports: {
+      imports: [{ id: '0x402000', library: 'KERNEL32.dll', name: 'CreateProcessW', uses: 1 }],
+      exports: [],
+    },
+    users: [user],
+    usage: 10,
+    search: [
+      {
+        group: 'Funções',
+        title: 'confere',
+        detail: '0x401000',
+        go: { page: 'codigo', id: '0x401000' },
+      },
+    ],
+    run: 7,
+    rename: {},
+    patchCode: {},
+    clearEvents: null,
+  };
+  vi.mocked(call).mockImplementation((command, args) => {
+    if (command === 'saveSettings') return Promise.resolve(args);
+    if (!(command in answers)) return Promise.reject(new Error(`sem resposta para ${command}`));
+    const answer = answers[command];
+    return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+  });
+});
 afterEach(() => {
   cleanup();
-  localStorage.clear();
-  document.documentElement.removeAttribute('data-theme');
-  vi.resetAllMocks();
+  vi.clearAllMocks();
 });
 
-describe('Sentinel Lab', () => {
-  it('shows readable navigation and routes the top settings button', () => {
-    render(<App />);
-    expect(screen.getByText('AMOSTRA ATIVA')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    expect(screen.getByRole('heading', { name: 'Configurações' })).toBeTruthy();
-    expect(screen.getByText('JAVA_HOME')).toBeTruthy();
-  });
+async function openSample() {
+  const mouse = userEvent.setup();
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  vi.mocked(pickFile).mockResolvedValue('C:\\teste.exe');
+  await mouse.click(await screen.findByRole('button', { name: /Abrir um arquivo/ }));
+  await screen.findByText('Sinais encontrados', { exact: false });
+  return mouse;
+}
 
-  it('loads one native sample once and keeps it active across module navigation', async () => {
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(open).mockResolvedValueOnce('C:\\samples\\selected.apk');
-    vi.mocked(invoke).mockResolvedValueOnce({ ...report, name: 'selected.apk' });
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /Nova amostra/ }));
-    await waitFor(() => expect(screen.getAllByText('selected.apk').length).toBeGreaterThan(0));
-    expect(invoke).toHaveBeenCalledWith('analyze_path', { path: 'C:\\samples\\selected.apk' });
-    fireEvent.click(nav('Análise estática'));
-    expect(screen.getByText('APK reconhecido')).toBeTruthy();
-    expect(open).toHaveBeenCalledOnce();
-    expect(localStorage.getItem('sentinel.session.v2')).toContain('selected.apk');
-  });
+it('só mostra páginas da amostra depois de abrir uma', async () => {
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  await screen.findByText(/Abrir um arquivo/);
+  expect(screen.queryByRole('button', { name: /^Bytes/ })).toBeNull();
+  cleanup();
+  await openSample();
+  expect(screen.getByRole('button', { name: /^Bytes/ })).toBeTruthy();
+  // Pacote só faz sentido em APK, JAR e ZIP.
+  expect(screen.queryByRole('button', { name: /^Pacote/ })).toBeNull();
+});
 
-  it('keeps an empty native selection as a no-op', async () => {
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(open).mockResolvedValueOnce(null);
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /Nova amostra/ }));
-    await waitFor(() => expect(open).toHaveBeenCalledOnce());
-    expect(invoke).not.toHaveBeenCalled();
-    expect(screen.queryByRole('status')).toBeNull();
-  });
+it('do sinal à importação e dela até a instrução', async () => {
+  const mouse = await openSample();
+  await mouse.click(screen.getByRole('button', { name: 'CreateProcessW' }));
+  await mouse.click(await screen.findByRole('button', { name: 'confere' }));
+  const row = await screen.findByRole('option', { name: /je/ });
+  await waitFor(() => expect(row.getAttribute('aria-selected')).toBe('true'));
+  await mouse.click(screen.getByRole('button', { name: 'Inverter salto' }));
+  expect(sent('patchCode')).toEqual([{ id: '0x401004', action: 'inverter' }]);
+  await mouse.click(screen.getByTitle('Voltar (Alt+←)'));
+  expect(await screen.findByText('Usada em')).toBeTruthy();
+});
 
-  it('opens the browser picker and imports a browser file into the active session', async () => {
-    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
-    const { container } = render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /Nova amostra/ }));
-    expect(click).toHaveBeenCalledOnce();
-    const file = new File(['MZdata'], 'browser.exe', { type: 'application/octet-stream' });
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: async () => new TextEncoder().encode('MZdata').buffer,
-    });
-    vi.mocked(invoke).mockResolvedValueOnce({ ...report, name: 'browser.exe', kind: 'PE/EXE' });
-    fireEvent.change(browserFileInput(container), { target: { files: [file] } });
-    await waitFor(() => expect(screen.getAllByText('browser.exe').length).toBeGreaterThan(0));
-    expect(JSON.parse(localStorage.getItem('sentinel.session.v2') ?? '{}').path).toBeNull();
-  });
+it('a busca global leva até a função', async () => {
+  const mouse = await openSample();
+  await mouse.keyboard('{Control>}k{/Control}');
+  await mouse.type(screen.getByRole('textbox', { name: 'Buscar' }), 'confere');
+  const list = screen.getByRole('listbox', { name: 'Resultados' });
+  await within(list).findByRole('option', { name: /confere/ });
+  await mouse.keyboard('{Enter}');
+  await screen.findByRole('option', { name: /je/ });
+  expect(sent('search')).toEqual([{ query: 'confere' }]);
+});
 
-  it('shows a file read error from the browser picker', async () => {
-    const { container } = render(<App />);
-    const file = new File([], 'broken.exe');
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: () => Promise.reject(new Error('read error')),
-    });
-    fireEvent.change(browserFileInput(container), { target: { files: [file] } });
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('read error'));
-  });
+it('renomeia com N e descompila só a função aberta', async () => {
+  const mouse = await openSample();
+  await mouse.click(screen.getByRole('button', { name: /^Código/ }));
+  await screen.findByRole('option', { name: /je/ });
+  await mouse.keyboard('n');
+  const field = screen.getByRole('textbox', { name: 'Renomear (N)' });
+  await mouse.clear(field);
+  await mouse.type(field, 'valida_senha{Enter}');
+  expect(sent('rename')).toEqual([{ id: '0x401000', text: 'valida_senha' }]);
+  await mouse.click(await screen.findByRole('button', { name: /Descompilar esta função/ }));
+  expect(sent('run')).toEqual([{ tool: 'ghidra', target: '0x401000' }]);
+});
 
-  it('uses the same selected APK for JADX without opening another picker', async () => {
-    seedSession();
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockResolvedValueOnce({
-      name: report.name,
-      tool: 'JADX',
-      output_dir: 'C:\\sentinel\\recovered\\jadx',
-      file_count: 4,
-      total_bytes: 2048,
-      files: ['sources/MainActivity.java'],
-    });
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Executar JADX no APK ativo' }));
-    await waitFor(() => expect(screen.getByText('sources/MainActivity.java')).toBeTruthy());
-    expect(open).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledWith('decompile_apk_jadx', {
-      path: 'C:\\samples\\sample.apk',
-      jadxHome: null,
-      javaHome: null,
-    });
-  });
+it('configurações salvam sozinhas e números só ao terminar de digitar', async () => {
+  const mouse = await openSample();
+  await mouse.click(screen.getByRole('button', { name: 'Configurações' }));
+  await mouse.selectOptions(screen.getByRole('combobox', { name: 'Tema' }), 'light');
+  expect(document.documentElement.dataset.theme).toBe('light');
+  const minutes = screen.getByRole('spinbutton', { name: 'minutos' });
+  await mouse.clear(minutes);
+  await mouse.type(minutes, '9999');
+  expect(sent('saveSettings')).toHaveLength(1);
+  await mouse.tab();
+  expect(sent('saveSettings').at(-1)).toMatchObject({ theme: 'light', toolMinutes: 600 });
+});
 
-  it('passes configured Ghidra and Java paths for the active PE sample', async () => {
-    seedSession({ ...report, name: 'sample.exe', kind: 'PE/EXE' }, 'C:\\samples\\sample.exe');
-    localStorage.setItem(
-      'sentinel.settings.v2',
-      JSON.stringify({
-        javaHome: 'C:\\Java\\jdk-25',
-        ghidraHome: 'D:\\ghidra_12.2_PUBLIC',
-        jadxHome: '',
-        apktoolPath: '',
-      }),
-    );
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockResolvedValueOnce({
-      name: 'sample.exe',
-      kind: 'PE/EXE',
-      tool: 'Ghidra Headless',
-      output: 'int main() { return 0; }',
-    });
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Descompilar esta amostra' }));
-    await waitFor(() => expect(screen.getByText('int main() { return 0; }')).toBeTruthy());
-    expect(invoke).toHaveBeenCalledWith('decompile_path', {
-      path: 'C:\\samples\\sample.exe',
-      ghidraHome: 'D:\\ghidra_12.2_PUBLIC',
-      javaHome: 'C:\\Java\\jdk-25',
-    });
-  });
+it('mostra falhas na página Erros com detalhes e como resolver', async () => {
+  const mouse = await openSample();
+  answers.events = [
+    {
+      id: 1,
+      time: Date.now(),
+      level: 'erro',
+      sample: 'teste.exe',
+      area: 'Ghidra',
+      message: 'O Ghidra não abriu',
+      detail: 'linha técnica',
+      hint: 'Escolha a pasta certa',
+      page: 'configuracoes',
+      count: 2,
+    },
+  ];
+  answers.run = Object.assign(new Error('O Ghidra não abriu'), { hint: 'Escolha a pasta certa' });
+  await mouse.click(screen.getByRole('button', { name: /Recuperar código com Ghidra/ }));
+  await mouse.click(await screen.findByRole('button', { name: 'Ver detalhes' }));
+  expect(await screen.findByText('linha técnica')).toBeTruthy();
+  expect(screen.getByText('2 vezes')).toBeTruthy();
+  await mouse.click(screen.getByRole('button', { name: 'Abrir Configurações' }));
+  expect(await screen.findByText('Procurar de novo')).toBeTruthy();
+});
 
-  it('runs Apktool on the same active APK and shows the returned directory', async () => {
-    seedSession();
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockResolvedValueOnce({
-      name: report.name,
-      tool: 'Apktool',
-      output_dir: 'C:\\sentinel\\recovered\\apktool',
-      file_count: 7,
-      total_bytes: 3072,
-      files: ['AndroidManifest.xml', 'smali/MainActivity.smali'],
-    });
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Executar Apktool no APK ativo' }));
-    await waitFor(() => expect(screen.getByText('AndroidManifest.xml')).toBeTruthy());
-    expect(screen.getByText('7 arquivos · 3.0 KB')).toBeTruthy();
-    expect(open).not.toHaveBeenCalled();
-  });
+it('todas as páginas abrem e mostram o conteúdo', async () => {
+  const mouse = userEvent.setup();
+  answers.open = answers.summary = {
+    ...sample,
+    outputs: ['jadx'],
+    tools: ['jadx'],
+    patches: 1,
+    counts: { ...sample.counts, entries: 1, exports: 1 },
+  } satisfies Sample;
+  answers.strings = {
+    total: 1,
+    counts: { url: 1 },
+    items: [
+      {
+        index: 0,
+        value: 'http://exemplo.com',
+        category: 'url',
+        source: 'ASCII',
+        offset: 700,
+        address: '0x4',
+        uses: 1,
+      },
+    ],
+  };
+  answers.string = {
+    index: 0,
+    value: 'http://exemplo.com',
+    category: 'url',
+    source: 'ASCII',
+    offset: 700,
+    address: '0x4',
+    users: [user],
+  };
+  answers.package = {
+    id: 'app',
+    manifest: '<manifest />',
+    permissions: [{ name: 'android.permission.CAMERA', sensitive: true, explain: 'Usar a câmera' }],
+    components: [
+      { kind: 'Tela', name: 'app.Main', exported: true, permission: '', actions: [], links: [] },
+    ],
+    entries: [{ name: 'lib/arm64/libx.so', size: 10, packed: 5 }],
+  };
+  answers.hex = {
+    offset: 0,
+    total: 2048,
+    hex: '4d5a'.padEnd(64, '0'),
+    changed: [1],
+    address: '0x401000',
+  };
+  answers.patchBytes = {};
+  answers.findBytes = { offset: 16, len: 2, wrapped: false };
+  answers.report = '<p>prévia</p>';
+  answers.files = ['app/Main.java', 'app/Other.java'];
+  answers.file = {
+    path: 'app/Main.java',
+    text: 'class Main {\n  void run() {}\n}',
+    truncated: false,
+  };
+  answers.jobs = [
+    {
+      id: 1,
+      tool: 'jadx',
+      label: 'JADX em teste.exe',
+      sample: 'h',
+      sampleName: 'teste.exe',
+      state: 'pronto',
+      started: 0,
+      ended: 5000,
+      percent: null,
+      message: '2 arquivos recuperados',
+      error: null,
+      log: ['pronto'],
+    },
+  ];
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  vi.mocked(pickFile).mockResolvedValue('C:\\teste.exe');
+  await mouse.click(await screen.findByRole('button', { name: /Abrir um arquivo/ }));
+  const visit = async (name: RegExp) => {
+    const rail = screen.getByRole('navigation', { name: 'Páginas' });
+    await mouse.click(await within(rail).findByRole('button', { name }));
+  };
 
-  it('shows the actual native tool failure and records it in logs', async () => {
-    seedSession();
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockRejectedValueOnce('Ghidra falhou: Java 25 não localizado');
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Executar Apktool no APK ativo' }));
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Java 25'));
-    expect(invoke).toHaveBeenCalledWith('decode_apktool', {
-      path: 'C:\\samples\\sample.apk',
-      apktoolPath: null,
-      javaHome: null,
-    });
-    fireEvent.click(nav('Logs'));
-    expect(screen.getByText(/Ghidra falhou: Java 25/)).toBeTruthy();
-  });
+  await visit(/^Textos/);
+  await mouse.click(await screen.findByRole('option', { name: /exemplo\.com/ }));
+  expect(await screen.findByRole('button', { name: 'confere' })).toBeTruthy();
 
-  it('shows an Error object from the Ghidra command without replacing its details', async () => {
-    seedSession({ ...report, kind: 'PE/EXE', name: 'sample.exe' }, 'C:\\samples\\sample.exe');
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockRejectedValueOnce(new Error('JDK incorreto para esta versão do Ghidra'));
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Descompilar esta amostra' }));
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('JDK incorreto'));
-    fireEvent.click(nav('Análise estática'));
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+  await visit(/^Bytes/);
+  const grid = await screen.findByRole('grid');
+  await screen.findByText('4d', { selector: '.cells span' });
+  grid.focus();
+  await mouse.keyboard('90');
+  expect(sent('patchBytes')).toEqual([{ offset: 0, hex: '90' }]);
+  await mouse.type(screen.getByRole('searchbox', { name: 'Buscar bytes' }), '4d 5a{Enter}');
+  await waitFor(() => expect(sent('findBytes')).toHaveLength(1));
 
-  it('rejects desktop tools when the saved sample has no native path', async () => {
-    seedSession(report, null);
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Executar JADX no APK ativo' }));
-    expect(screen.getByRole('alert').textContent).toContain('Selecione um APK como amostra ativa');
-    expect(invoke).not.toHaveBeenCalled();
-  });
+  await visit(/^Pacote/);
+  expect(await screen.findByText('CAMERA')).toBeTruthy();
+  await mouse.click(screen.getByRole('button', { name: 'Manifesto' }));
+  expect(await screen.findByText('<manifest')).toBeTruthy();
 
-  it('explains desktop-only Ghidra when a browser sample has no path', () => {
-    seedSession({ ...report, kind: 'PE/EXE', name: 'browser.exe' }, null);
-    render(<App />);
-    fireEvent.click(nav('Descompilação'));
-    fireEvent.click(screen.getByRole('button', { name: 'Descompilar esta amostra' }));
-    expect(screen.getByRole('alert').textContent).toContain('Selecione novamente a amostra');
-  });
+  await visit(/^Código/);
+  await mouse.click(screen.getByRole('button', { name: 'Java (JADX)' }));
+  await mouse.click(await screen.findByRole('option', { name: 'app' }));
+  await mouse.click(await screen.findByRole('option', { name: 'Main.java' }));
+  await mouse.type(await screen.findByRole('textbox', { name: 'Buscar neste código' }), 'run');
+  expect(await screen.findByText('1 de 1')).toBeTruthy();
 
-  it('does not duplicate scan buttons throughout the feature pages', () => {
-    seedSession();
-    render(<App />);
-    fireEvent.click(nav('Ameaças'));
-    expect(screen.getAllByRole('button', { name: /Nova amostra/ })).toHaveLength(1);
-    expect(screen.getByText(/PowerShell com padrão/)).toBeTruthy();
-    fireEvent.click(nav('Rede'));
-    expect(screen.getByText('https://cdn.example.com/update.apk')).toBeTruthy();
-  });
-
-  it('shows explicit empty states for modules when there is no sample', () => {
-    render(<App />);
-    fireEvent.click(nav('Análise estática'));
-    expect(screen.getByText('Nenhuma amostra ativa')).toBeTruthy();
-    fireEvent.click(nav('Comportamento'));
-    expect(screen.getByText(/isolamento WSL2 ou VM/)).toBeTruthy();
-    fireEvent.click(nav('Rede'));
-    expect(screen.getByText('Nenhuma amostra ativa')).toBeTruthy();
-    fireEvent.click(nav('Relatórios'));
-    expect(screen.getByText('Nenhuma amostra ativa')).toBeTruthy();
-  });
-
-  it('shows no threat matches and no network indicators for a clean string set', () => {
-    seedSession({ ...report, strings: ['hello from local binary'] });
-    render(<App />);
-    fireEvent.click(nav('Ameaças'));
-    expect(screen.getByText(/Nenhuma correspondência/)).toBeTruthy();
-    fireEvent.click(nav('Rede'));
-    expect(screen.getByText(/Nenhum indicador textual reconhecido/)).toBeTruthy();
-  });
-
-  it('persists the active sample when switching pages and exporting reports', async () => {
-    seedSession();
-    const originalCreate = URL.createObjectURL;
-    const originalRevoke = URL.revokeObjectURL;
-    const create = vi.fn(() => 'blob:report');
-    const revoke = vi.fn();
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create });
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    try {
-      render(<App />);
-      fireEvent.click(nav('Análise estática'));
-      expect(screen.getByText('APK reconhecido')).toBeTruthy();
-      fireEvent.click(nav('Relatórios'));
-      fireEvent.click(screen.getByRole('button', { name: 'Exportar JSON' }));
-      expect(create).toHaveBeenCalledOnce();
-      expect(click).toHaveBeenCalledOnce();
-      expect(revoke).toHaveBeenCalledWith('blob:report');
-    } finally {
-      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originalCreate });
-      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: originalRevoke });
-    }
-  });
-
-  it('adds saved decompilation and Android outputs as report links', () => {
-    localStorage.setItem(
-      'sentinel.session.v2',
-      JSON.stringify({
-        report,
-        path: 'C:\\samples\\sample.apk',
-        decompilation: null,
-        jadx: {
-          name: report.name,
-          tool: 'JADX',
-          output_dir: 'C:\\out\\jadx',
-          file_count: 1,
-          total_bytes: 10,
-          files: ['A.java'],
-        },
-        apktool: {
-          name: report.name,
-          tool: 'Apktool',
-          output_dir: 'C:\\out\\apktool',
-          file_count: 1,
-          total_bytes: 10,
-          files: ['AndroidManifest.xml'],
-        },
-      }),
-    );
-    render(<App />);
-    fireEvent.click(nav('Relatórios'));
-    fireEvent.click(screen.getByRole('button', { name: /Saída JADX/ }));
-    expect(screen.getByRole('heading', { name: 'Descompilação' })).toBeTruthy();
-  });
-
-  it('opens the static section from the report and clears visible logs', () => {
-    seedSession();
-    localStorage.setItem(
-      'sentinel.logs.v2',
-      JSON.stringify([{ id: 'log-clear', time: 'agora', kind: 'info', message: 'evento local' }]),
-    );
-    render(<App />);
-    fireEvent.click(nav('Relatórios'));
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir análise estática do relatório' }));
-    expect(screen.getByRole('heading', { name: 'Análise estática' })).toBeTruthy();
-    fireEvent.click(nav('Logs'));
-    fireEvent.click(screen.getByRole('button', { name: 'Limpar logs' }));
-    expect(screen.getByText('Nenhum evento registrado nesta sessão.')).toBeTruthy();
-  });
-
-  it('saves and applies the light theme', () => {
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    fireEvent.change(screen.getByLabelText('Tema'), { target: { value: 'light' } });
-    expect(document.documentElement.dataset.theme).toBe('light');
-    expect(localStorage.getItem('sentinel.theme.v1')).toContain('light');
-  });
-
-  it('loads malformed stored settings safely and lets a user set the Ghidra path', async () => {
-    localStorage.setItem('sentinel.settings.v2', '{not-json');
-    vi.mocked(open).mockResolvedValueOnce('D:\\ghidra_12.2_PUBLIC');
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Escolher pasta' })[1]);
-    await waitFor(() =>
-      expect((screen.getByLabelText('GHIDRA_HOME') as HTMLInputElement).value).toBe(
-        'D:\\ghidra_12.2_PUBLIC',
-      ),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar caminhos' }));
-    expect(JSON.parse(localStorage.getItem('sentinel.settings.v2') ?? '{}').ghidraHome).toBe(
-      'D:\\ghidra_12.2_PUBLIC',
-    );
-  });
-
-  it('updates tool paths from text fields and reports a path picker error', async () => {
-    vi.mocked(open).mockRejectedValueOnce('dialog indisponível');
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    fireEvent.change(screen.getByLabelText('JADX_HOME'), {
-      target: { value: 'C:\\Program Files\\jadx-gui' },
-    });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Escolher pasta' })[2]);
-    await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('dialog indisponível'),
-    );
-    expect((screen.getByLabelText('JADX_HOME') as HTMLInputElement).value).toBe(
-      'C:\\Program Files\\jadx-gui',
-    );
-  });
-
-  it('clears app data through the Tauri command after confirmation', async () => {
-    seedSession();
-    vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockResolvedValueOnce(undefined);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    fireEvent.click(screen.getByRole('button', { name: /Limpar histórico/ }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('clear_recovered_outputs'));
-    await waitFor(() => expect(screen.getByText('Nenhuma selecionada')).toBeTruthy());
-  });
-
-  it('keeps app data when the reset confirmation is declined', () => {
-    seedSession();
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    fireEvent.click(screen.getByRole('button', { name: /Limpar histórico/ }));
-    expect(screen.getByText('sample.apk')).toBeTruthy();
-    expect(invoke).not.toHaveBeenCalled();
-  });
-
-  it('clears persisted sample and logs from settings', () => {
-    seedSession();
-    localStorage.setItem(
-      'sentinel.logs.v2',
-      JSON.stringify([{ id: '1', message: 'old', kind: 'info' }]),
-    );
-    render(<App />);
-    fireEvent.click(screen.getByLabelText('Configurações'));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: /Limpar histórico/ }));
-    expect(localStorage.getItem('sentinel.session.v2')).toBeNull();
-    expect(localStorage.getItem('sentinel.logs.v2')).toBeNull();
-    expect(screen.getByText('Nenhuma selecionada')).toBeTruthy();
-  });
-
-  it('opens search from the top bar and navigates to a matching section', () => {
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Buscar seção' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Buscar seção' }), {
-      target: { value: 'Logs' },
-    });
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Buscar seção' }), { key: 'Enter' });
-    expect(screen.getByRole('heading', { name: 'Logs' })).toBeTruthy();
-  });
-
-  it('opens activity notifications and routes to Logs', () => {
-    localStorage.setItem(
-      'sentinel.logs.v2',
-      JSON.stringify([
-        { id: 'log-1', time: 'agora', kind: 'success', message: 'Análise concluída' },
-      ]),
-    );
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Notificações' }));
-    expect(screen.getByText('Análise concluída')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir logs' }));
-    expect(screen.getByRole('heading', { name: 'Logs' })).toBeTruthy();
-  });
-
-  it('copies an extracted network indicator when clipboard is available', async () => {
-    seedSession();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText },
-    });
-    render(<App />);
-    fireEvent.click(nav('Rede'));
-    fireEvent.click(screen.getByRole('button', { name: 'Copiar' }));
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith('https://cdn.example.com/update.apk'),
-    );
-  });
-
-  it('loads invalid saved session data without crashing', () => {
-    localStorage.setItem('sentinel.session.v2', 'bad json');
-    render(<App />);
-    expect(screen.getByText('Nenhuma selecionada')).toBeTruthy();
-  });
+  await visit(/^Relatório/);
+  expect(await screen.findByTitle('Prévia do relatório')).toBeTruthy();
+  await visit(/^Tarefas/);
+  expect(await screen.findByText('2 arquivos recuperados')).toBeTruthy();
 });

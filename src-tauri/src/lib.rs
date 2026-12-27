@@ -90,43 +90,90 @@ fn analyze_path(path: String) -> Result<Report, String> {
 }
 
 #[tauri::command]
-async fn decompile_path(path: String) -> Result<Decompilation, String> {
-    tauri::async_runtime::spawn_blocking(move || decompile_binary(Path::new(&path)))
-        .await
-        .map_err(|error| format!("A tarefa de descompilação falhou: {error}"))?
+async fn decompile_path(
+    path: String,
+    ghidra_home: Option<String>,
+    java_home: Option<String>,
+) -> Result<Decompilation, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        decompile_binary(
+            Path::new(&path),
+            ghidra_home.as_deref(),
+            java_home.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("A tarefa de descompilação falhou: {error}"))?
 }
 
 #[tauri::command]
 async fn decompile_apk_jadx(
     app: tauri::AppHandle,
     path: String,
+    jadx_home: Option<String>,
+    java_home: Option<String>,
 ) -> Result<LocalToolResult, String> {
     let data_dir = app
         .path()
         .app_local_data_dir()
         .map_err(|error| format!("Não foi possível localizar os dados locais do app: {error}"))?;
-    tauri::async_runtime::spawn_blocking(move || run_apk_tool("jadx", Path::new(&path), &data_dir))
-        .await
-        .map_err(|error| format!("A tarefa JADX falhou: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        run_apk_tool(
+            "jadx",
+            Path::new(&path),
+            &data_dir,
+            jadx_home.as_deref(),
+            java_home.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("A tarefa JADX falhou: {error}"))?
 }
 
 #[tauri::command]
-async fn decode_apktool(app: tauri::AppHandle, path: String) -> Result<LocalToolResult, String> {
+async fn decode_apktool(
+    app: tauri::AppHandle,
+    path: String,
+    apktool_path: Option<String>,
+    java_home: Option<String>,
+) -> Result<LocalToolResult, String> {
     let data_dir = app
         .path()
         .app_local_data_dir()
         .map_err(|error| format!("Não foi possível localizar os dados locais do app: {error}"))?;
     tauri::async_runtime::spawn_blocking(move || {
-        run_apk_tool("apktool", Path::new(&path), &data_dir)
+        run_apk_tool(
+            "apktool",
+            Path::new(&path),
+            &data_dir,
+            apktool_path.as_deref(),
+            java_home.as_deref(),
+        )
     })
     .await
     .map_err(|error| format!("A tarefa Apktool falhou: {error}"))?
+}
+
+#[tauri::command]
+fn clear_recovered_outputs(app: tauri::AppHandle) -> Result<(), String> {
+    let output_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Não foi possível localizar os dados do app: {error}"))?
+        .join("recovered");
+    if output_dir.exists() {
+        fs::remove_dir_all(&output_dir)
+            .map_err(|error| format!("Não foi possível apagar as saídas recuperadas: {error}"))?;
+    }
+    Ok(())
 }
 
 fn run_apk_tool(
     tool: &str,
     input_path: &Path,
     app_data_dir: &Path,
+    configured_path: Option<&str>,
+    java_home: Option<&str>,
 ) -> Result<LocalToolResult, String> {
     if !input_path.is_absolute() {
         return Err("O caminho do APK deve ser absoluto".into());
@@ -149,7 +196,7 @@ fn run_apk_tool(
     }
     drop(input);
 
-    let executable = find_apk_tool(tool)?;
+    let executable = find_apk_tool(tool, configured_path)?;
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -196,7 +243,7 @@ fn run_apk_tool(
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
     {
-        let java = find_java()?;
+        let java = find_java(java_home)?;
         let mut java_arguments = vec![
             "-cp".to_string(),
             executable.to_string_lossy().into_owned(),
@@ -207,7 +254,8 @@ fn run_apk_tool(
     } else {
         (executable, arguments)
     };
-    let mut command = build_local_tool_command(&executable, &arguments, &workspace.0, &log_path)?;
+    let mut command =
+        build_local_tool_command(&executable, &arguments, java_home, &workspace.0, &log_path)?;
     run_limited_tool(&mut command, &output_dir, &log_path)?;
     let (file_count, total_bytes, files) = directory_summary(&output_dir)?;
     if file_count > MAX_DECODED_APK_FILES || total_bytes > MAX_DECODED_APK_BYTES {
@@ -234,7 +282,11 @@ fn run_apk_tool(
     Ok(output)
 }
 
-fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
+fn decompile_binary(
+    file_path: &Path,
+    ghidra_home: Option<&str>,
+    java_home: Option<&str>,
+) -> Result<Decompilation, String> {
     if !file_path.is_absolute() {
         return Err("O caminho de descompilação deve ser absoluto".into());
     }
@@ -259,7 +311,7 @@ fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
     };
     drop(input);
 
-    let headless = find_ghidra_headless()?;
+    let headless = find_ghidra_headless(ghidra_home)?;
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -292,6 +344,9 @@ fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
         &output_path,
         &log_path,
     )?;
+    if let Some(home) = java_home {
+        command.env("JAVA_HOME", home);
+    }
     let mut child = command
         .spawn()
         .map_err(|error| format!("Não foi possível iniciar Ghidra: {error}"))?;
@@ -339,11 +394,14 @@ fn decompile_binary(file_path: &Path) -> Result<Decompilation, String> {
     })
 }
 
-fn find_ghidra_headless() -> Result<PathBuf, String> {
-    let home = std::env::var_os("GHIDRA_HOME").ok_or_else(|| {
+fn find_ghidra_headless(configured_home: Option<&str>) -> Result<PathBuf, String> {
+    let home = configured_home
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("GHIDRA_HOME").map(PathBuf::from))
+        .ok_or_else(|| {
         "Ghidra não foi localizado. Instale o Ghidra e configure GHIDRA_HOME para a pasta extraída.".to_string()
     })?;
-    let support = PathBuf::from(home).join("support");
+    let support = home.join("support");
     #[cfg(target_os = "windows")]
     let candidates = [
         support.join("analyzeHeadless.bat"),
@@ -359,7 +417,7 @@ fn find_ghidra_headless() -> Result<PathBuf, String> {
         })
 }
 
-fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
+fn find_apk_tool(tool: &str, configured_path: Option<&str>) -> Result<PathBuf, String> {
     let (environment, names): (&str, &[&str]) = if tool == "jadx" {
         #[cfg(target_os = "windows")]
         let names = &["jadx.bat", "jadx.exe"];
@@ -373,8 +431,10 @@ fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
         let names = &["apktool"];
         ("APKTOOL_PATH", names)
     };
-    if let Some(configured) = std::env::var_os(environment) {
-        let path = PathBuf::from(configured);
+    if let Some(path) = configured_path
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os(environment).map(PathBuf::from))
+    {
         if path.is_file() {
             return Ok(path);
         }
@@ -420,13 +480,16 @@ fn find_apk_tool(tool: &str) -> Result<PathBuf, String> {
     ))
 }
 
-fn find_java() -> Result<PathBuf, String> {
+fn find_java(configured_home: Option<&str>) -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     let executable_name = "java.exe";
     #[cfg(not(target_os = "windows"))]
     let executable_name = "java";
-    if let Some(home) = std::env::var_os("JAVA_HOME") {
-        let candidate = PathBuf::from(home).join("bin").join(executable_name);
+    if let Some(home) = configured_home
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("JAVA_HOME").map(PathBuf::from))
+    {
+        let candidate = home.join("bin").join(executable_name);
         if candidate.is_file() {
             return Ok(candidate);
         }
@@ -443,6 +506,7 @@ fn find_java() -> Result<PathBuf, String> {
 fn build_local_tool_command(
     executable: &Path,
     arguments: &[String],
+    java_home: Option<&str>,
     _workspace: &Path,
     log_path: &Path,
 ) -> Result<Command, String> {
@@ -468,6 +532,8 @@ fn build_local_tool_command(
             .arg(executable)
             .arg("-ArgumentsJson")
             .arg(arguments_json)
+            .arg("-JavaHome")
+            .arg(java_home.unwrap_or_default())
             .arg("-LogPath")
             .arg(log_path)
             .stdin(Stdio::null())
@@ -488,6 +554,9 @@ fn build_local_tool_command(
             .stdin(Stdio::null())
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(error_log));
+        if let Some(home) = java_home {
+            command.env("JAVA_HOME", home);
+        }
         Ok(command)
     }
 }
@@ -646,7 +715,7 @@ fn build_ghidra_command(
             .arg("-max-cpu")
             .arg("2")
             .arg("-analysisTimeoutPerFile")
-            .arg("300")
+            .arg("120")
             .stdin(Stdio::null())
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(error_log));
@@ -776,7 +845,8 @@ pub fn run() {
             analyze_path,
             decompile_path,
             decompile_apk_jadx,
-            decode_apktool
+            decode_apktool,
+            clear_recovered_outputs
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar Sentinel Lab");
@@ -833,7 +903,7 @@ mod tests {
 
     #[test]
     fn decompiler_rejects_relative_paths() {
-        assert!(decompile_binary(Path::new("sample.exe"))
+        assert!(decompile_binary(Path::new("sample.exe"), None, None)
             .unwrap_err()
             .contains("absoluto"));
     }
@@ -845,18 +915,22 @@ mod tests {
             std::process::id()
         ));
         fs::write(&path, b"not a supported executable").unwrap();
-        let error = decompile_binary(&path).unwrap_err();
+        let error = decompile_binary(&path, None, None).unwrap_err();
         fs::remove_file(path).unwrap();
         assert!(error.contains("PE/EXE e ELF"));
     }
 
     #[test]
     fn apk_tool_rejects_relative_paths() {
-        assert!(
-            run_apk_tool("jadx", Path::new("application.apk"), Path::new("/tmp"))
-                .unwrap_err()
-                .contains("absoluto")
-        );
+        assert!(run_apk_tool(
+            "jadx",
+            Path::new("application.apk"),
+            Path::new("/tmp"),
+            None,
+            None
+        )
+        .unwrap_err()
+        .contains("absoluto"));
     }
 
     #[test]
@@ -866,7 +940,7 @@ mod tests {
             std::process::id()
         ));
         fs::write(&path, b"not an apk").unwrap();
-        let error = run_apk_tool("jadx", &path, &std::env::temp_dir()).unwrap_err();
+        let error = run_apk_tool("jadx", &path, &std::env::temp_dir(), None, None).unwrap_err();
         fs::remove_file(path).unwrap();
         assert!(error.contains("ZIP/APK válido"));
     }

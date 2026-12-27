@@ -12,7 +12,7 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 
 public class ExportDecompilation extends GhidraScript {
-    private static final int MAX_FUNCTIONS = 100;
+    private static final int MAX_FUNCTIONS = 50;
     private static final int MAX_FUNCTION_CHARS = 12000;
     private static final int MAX_OUTPUT_BYTES = 900000;
 
@@ -38,7 +38,7 @@ public class ExportDecompilation extends GhidraScript {
             FunctionIterator functions = currentProgram.getFunctionManager().getFunctions(true);
             while (functions.hasNext() && emitted < MAX_FUNCTIONS && !monitor.isCancelled()) {
                 Function function = functions.next();
-                DecompileResults result = decompiler.decompileFunction(function, 30, monitor);
+                DecompileResults result = decompiler.decompileFunction(function, 5, monitor);
                 String pseudocode;
                 if (result != null && result.decompileCompleted()
                         && result.getDecompiledFunction() != null) {

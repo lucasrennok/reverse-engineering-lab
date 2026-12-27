@@ -9,6 +9,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($env:JAVA_HOME) {
+  $env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path
+}
 try {
   & $BatchPath $ProjectLocation $ProjectName `
     '-import' $InputPath `
@@ -16,7 +19,7 @@ try {
     '-postScript' 'ExportDecompilation.java' $OutputPath `
     '-deleteProject' `
     '-max-cpu' '2' `
-    '-analysisTimeoutPerFile' '300' *> $LogPath
+    '-analysisTimeoutPerFile' '120' *> $LogPath
   exit $LASTEXITCODE
 } catch {
   $_ | Out-File -FilePath $LogPath -Append -Encoding utf8

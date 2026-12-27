@@ -109,6 +109,10 @@ export type Sample = {
     entries: number;
     decompiled: number;
   };
+  /** Arquivos do Apktool que a pessoa editou. */
+  edits: string[];
+  /** Situação do APK remontado: ainda não existe, pronto ou anterior à última edição. */
+  rebuilt: '' | 'pronto' | 'velho';
   yara: RuleMatch[];
   /** Falso quando a arquitetura não informa os destinos dos saltos. */
   canGraph: boolean;
@@ -215,6 +219,8 @@ export type FunctionDetail = {
   calls: Target[];
   strings: Target[];
   pseudo: Pseudo | null;
+  /** Onde o método está na saída do Apktool. */
+  smali?: { path: string; line: number } | null;
 };
 
 export type TextItem = {
@@ -226,7 +232,11 @@ export type TextItem = {
   address: string | null;
   uses: number;
 };
-export type TextDetail = Omit<TextItem, 'uses'> & { users: User[] };
+export type TextDetail = Omit<TextItem, 'uses'> & {
+  users: User[];
+  /** Como ficou depois de trocado, se foi. */
+  now: string | null;
+};
 export type ImportItem = { id: string; library: string; name: string; uses: number };
 export type ExportItem = { id: string; name: string };
 

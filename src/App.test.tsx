@@ -64,6 +64,8 @@ const sample: Sample = {
   warnings: [],
   canPatch: true,
   canGraph: true,
+  edits: [],
+  rebuilt: '',
   yara: [],
   entry: '0x401000',
   counts: { functions: 1, strings: 1, imports: 1, exports: 0, entries: 0, decompiled: 0 },
@@ -311,6 +313,7 @@ it('todas as páginas abrem e mostram o conteúdo', async () => {
     source: 'ASCII',
     offset: 700,
     address: '0x4',
+    now: null,
     users: [user],
   };
   answers.package = {
@@ -457,4 +460,52 @@ it('compara, escreve uma regra com um trecho do código e vê o gráfico', async
   );
   await mouse.click(screen.getByRole('button', { name: /^Textos 1/ }));
   expect(await screen.findByText('senha nova')).toBeTruthy();
+});
+
+it('edita um Smali, remonta e avisa antes de perder as edições', async () => {
+  const mouse = userEvent.setup();
+  const apk: Sample = {
+    ...sample,
+    kind: 'apk',
+    sections: [],
+    outputs: ['apktool'],
+    tools: ['apktool'],
+    edits: ['smali/Main.smali'],
+    rebuilt: 'velho',
+  };
+  answers.open = answers.summary = apk;
+  answers.detectTools = [{ ...ghidra, id: 'apktool', name: 'Apktool' }];
+  answers.files = ['smali/Main.smali'];
+  answers.file = { path: 'smali/Main.smali', text: '.class LMain;', truncated: false };
+  answers.saveFile = null;
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  vi.mocked(pickFile).mockResolvedValue('C:\\teste.apk');
+  await mouse.click(await screen.findByRole('button', { name: /Abrir um arquivo/ }));
+  await mouse.click(await screen.findByRole('button', { name: /^Código/ }));
+  await mouse.click(screen.getByRole('button', { name: 'Smali e recursos (Apktool)' }));
+  await mouse.click(await screen.findByRole('button', { name: 'Main.smali' }));
+  await mouse.click(await screen.findByRole('button', { name: 'Editar' }));
+  await mouse.type(screen.getByRole('textbox', { name: 'Editar smali/Main.smali' }), ' # nota');
+  await mouse.click(screen.getByRole('button', { name: 'Salvar' }));
+  expect(sent('saveFile')).toHaveLength(1);
+  expect((sent('saveFile')[0] as { text: string }).text).toContain('# nota');
+
+  expect(screen.getByText(/edições depois da última montagem/)).toBeTruthy();
+  await mouse.click(screen.getByRole('button', { name: 'Remontar APK' }));
+  await mouse.click(screen.getByRole('button', { name: /Refazer com Apktool/ }));
+  await mouse.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(sent('run')).toEqual([{ tool: 'remontar', target: '' }]);
+});
+
+it('copia a função com o pedido pronto para uma IA', async () => {
+  const mouse = await openSample();
+  answers.prompt = 'pedido pronto';
+  await mouse.click(screen.getByRole('button', { name: /^Código/ }));
+  await mouse.click(await screen.findByRole('button', { name: 'Copiar função' }));
+  expect(sent('prompt')).toEqual([{ id: '0x401000', on: false }]);
+  expect(await navigator.clipboard.readText()).toBe('pedido pronto');
 });

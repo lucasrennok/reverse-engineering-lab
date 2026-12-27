@@ -1,6 +1,6 @@
-import { ArrowDown, Save, ScrollText, Undo2 } from 'lucide-react';
+import { ArrowDown, ScrollText, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { call, pickSave } from '../api';
+import { call } from '../api';
 import { hex, plural } from '../format';
 import { useApp, useLoad } from '../store';
 
@@ -110,16 +110,6 @@ export function Bytes() {
     } else void goAddress(text);
   }
 
-  async function save() {
-    const name = sample!.name.replace(/(\.[^.]*)?$/, '-alterado$1');
-    try {
-      const path = await pickSave('Salvar cópia alterada', name);
-      if (path) notify(`Cópia salva em ${await call<string>('exportPatched', { path })}`);
-    } catch (problem) {
-      fail(problem);
-    }
-  }
-
   async function undoAll() {
     const yes = await ask({
       title: 'Desfazer todas as alterações?',
@@ -190,14 +180,9 @@ export function Bytes() {
           onKeyDown={(event) => event.key === 'Enter' && jump()}
         />
         {!!sample?.patches && (
-          <>
-            <button onClick={() => void undoAll()}>
-              <Undo2 size={14} /> Desfazer {plural(sample.patches, 'byte', 'bytes')}
-            </button>
-            <button className="primary" onClick={() => void save()}>
-              <Save size={14} /> Salvar cópia alterada
-            </button>
-          </>
+          <button onClick={() => void undoAll()}>
+            <Undo2 size={14} /> Desfazer {plural(sample.patches, 'byte', 'bytes')}
+          </button>
         )}
       </div>
       <div className="columns">

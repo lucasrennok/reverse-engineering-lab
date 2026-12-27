@@ -4,12 +4,12 @@ import { call } from '../api';
 import { useApp } from '../store';
 import type { RuleFile, RuleMatch } from '../types';
 import { Empty, Spinner } from '../ui/common';
+import { Editor, type EditorHandle } from '../ui/Editor';
 import { build, GUIDE, insert, TEMPLATES } from '../yara';
 
 type Check = { problem: { line: number; text: string } | null; rules: string[] };
 type Draft = { file: string; name: string; text: string; saved: string };
 
-const LINE = 20;
 const EMPTY: Draft = { file: '', name: '', text: '', saved: '' };
 /** Fica fora do componente: sair da página para olhar o código não pode apagar a regra. */
 let kept: Draft = EMPTY;
@@ -22,8 +22,7 @@ export function Rules() {
   const [hits, setHits] = useState<RuleMatch[] | null>(null);
   const [testing, setTesting] = useState(false);
   const [tab, setTab] = useState<'guia' | 'resultado'>('guia');
-  const editor = useRef<HTMLTextAreaElement>(null);
-  const [scroll, setScroll] = useState(0);
+  const editor = useRef<EditorHandle>(null);
   const editing = !!(draft.file || draft.text);
   const dirty = draft.text !== draft.saved || draft.name !== draft.file;
 
@@ -128,29 +127,7 @@ export function Rules() {
       setTesting(false);
     }
   }
-  function goToLine(line: number) {
-    const element = editor.current;
-    if (!element || !line) return;
-    const lines = draft.text.split('\n');
-    const from = lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
-    element.focus();
-    element.setSelectionRange(from, from + (lines[line - 1]?.length ?? 0));
-    element.scrollTop = Math.max(0, (line - 5) * LINE);
-  }
-  function type(text: string) {
-    const element = editor.current;
-    const [from, to] = element
-      ? [element.selectionStart, element.selectionEnd]
-      : [draft.text.length, draft.text.length];
-    setDraft({ ...draft, text: draft.text.slice(0, from) + text + draft.text.slice(to) });
-    window.requestAnimationFrame(() => {
-      element?.focus();
-      element?.setSelectionRange(from + text.length, from + text.length);
-    });
-  }
-
   const bad = check?.problem ?? null;
-  const count = draft.text.split('\n').length;
 
   return (
     <div className="columns full">
@@ -268,38 +245,17 @@ export function Rules() {
                 <Trash2 size={15} />
               </button>
             </div>
-            <div className="editor mono">
-              <div className="gutter" aria-hidden="true">
-                <div style={{ transform: `translateY(${-scroll}px)` }}>
-                  {Array.from({ length: count }, (_, index) => (
-                    <div key={index} className={bad?.line === index + 1 ? 'bad' : ''}>
-                      {index + 1}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <textarea
-                ref={editor}
-                value={draft.text}
-                wrap="off"
-                spellCheck={false}
-                aria-label="Texto da regra"
-                onScroll={(event) => setScroll(event.currentTarget.scrollTop)}
-                onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-                onKeyDown={(event) => {
-                  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-                    event.preventDefault();
-                    if (dirty && draft.name.trim()) void save();
-                  } else if (event.key === 'Tab' && !event.shiftKey) {
-                    event.preventDefault();
-                    type('    ');
-                  }
-                }}
-              />
-            </div>
+            <Editor
+              handle={editor}
+              value={draft.text}
+              label="Texto da regra"
+              badLine={bad?.line}
+              onChange={(text) => setDraft({ ...draft, text })}
+              onSave={() => void (dirty && draft.name.trim() && save())}
+            />
             <div className="toolbar actions-bar" role="status">
               {bad ? (
-                <button className="link bad" onClick={() => goToLine(bad.line)}>
+                <button className="link bad" onClick={() => editor.current?.goToLine(bad.line)}>
                   {bad.line ? `Linha ${bad.line}: ` : ''}
                   {bad.text}
                 </button>
@@ -358,7 +314,7 @@ export function Rules() {
                   className="sample-code mono"
                   title={editing ? 'Clique para colocar no cursor' : 'Abra uma regra para usar'}
                   disabled={!editing}
-                  onClick={() => type(item.code)}
+                  onClick={() => editor.current?.type(item.code)}
                 >
                   {item.code.trim()}
                 </button>

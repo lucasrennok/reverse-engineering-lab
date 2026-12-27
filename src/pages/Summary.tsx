@@ -4,7 +4,7 @@ import { bytes, count } from '../format';
 import { useApp } from '../store';
 import type { Area, Evidence, Fact, Finding, Level } from '../types';
 import { Match } from './Rules';
-import { CopyButton, Spinner } from '../ui/common';
+import { CopyButton, CopyPrompt, Spinner } from '../ui/common';
 
 const LEVELS: Record<Level, string> = { alto: 'Alto', atencao: 'Atenção', info: 'Informação' };
 const AREAS: Record<Area, string> = {
@@ -151,6 +151,7 @@ export function Summary() {
                 Ver endereços de rede
               </button>
             )}
+            <CopyPrompt label="Copiar resumo para IA" />
           </div>
 
           {sample.yara.length > 0 && (

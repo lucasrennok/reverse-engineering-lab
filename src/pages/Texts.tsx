@@ -1,6 +1,7 @@
-import { Binary, ScrollText, TextQuote } from 'lucide-react';
+import { Binary, PencilLine, ScrollText, TextQuote } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { count } from '../format';
+import { call } from '../api';
 import { useApp, useLoad } from '../store';
 import type { TextDetail, TextItem } from '../types';
 import { CopyButton, Empty, Spinner, Users } from '../ui/common';
@@ -25,7 +26,7 @@ const LABEL = new Map(CATEGORIES);
 type Result = { total: number; counts: Record<string, number>; items: TextItem[] };
 
 export function Texts() {
-  const { place, go, setFocus, addSnippet } = useApp();
+  const { sample, place, go, setFocus, addSnippet } = useApp();
   const [query, setQuery] = useState(place.query ?? '');
   const [used, setUsed] = useState(false);
   const [category, setCategory] = useState(place.category ?? '');
@@ -114,6 +115,15 @@ export function Texts() {
                 Texto <CopyButton text={detail.value} />
               </h3>
               <p className="mono breakable value-box">{detail.value}</p>
+              {detail.now !== null && (
+                <p className="mono breakable value-box changed-text">
+                  <small>Trocado por</small>
+                  {detail.now || '(vazio)'}
+                </p>
+              )}
+              {detail.offset !== null && !sample?.counts.entries && (
+                <Replace key={detail.index} text={detail} />
+              )}
               <h3>Usado em</h3>
               <Users
                 users={detail.users}
@@ -136,14 +146,16 @@ export function Texts() {
                   </>
                 )}
               </dl>
-              <button onClick={() => void addSnippet({ kind: 'texto', index: detail.index })}>
-                <ScrollText size={14} /> Usar em regra
-              </button>
-              {detail.offset !== null && (
-                <button onClick={() => go({ page: 'bytes', offset: detail.offset! })}>
-                  <Binary size={14} /> Ver em bytes
+              <div className="next">
+                <button onClick={() => void addSnippet({ kind: 'texto', index: detail.index })}>
+                  <ScrollText size={14} /> Usar em regra
                 </button>
-              )}
+                {detail.offset !== null && (
+                  <button onClick={() => go({ page: 'bytes', offset: detail.offset! })}>
+                    <Binary size={14} /> Ver em bytes
+                  </button>
+                )}
+              </div>
             </>
           ) : (
             <Empty icon={TextQuote} title="Escolha um texto">
@@ -156,5 +168,63 @@ export function Texts() {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** Troca o texto dentro do executável, no mesmo espaço. */
+function Replace({ text }: { text: TextDetail }) {
+  const { refresh, fail, notify } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(text.now ?? text.value);
+  const wide = text.source === 'UTF-16';
+  const size = (part: string) => (wide ? part.length : new TextEncoder().encode(part).length);
+  const room = size(text.value);
+  const left = room - size(value);
+
+  async function save() {
+    try {
+      await call('replaceText', { index: text.index, text: value });
+      setEditing(false);
+      await refresh();
+      notify('Texto trocado. Use Salvar cópia alterada para gerar o arquivo.');
+    } catch (problem) {
+      fail(problem);
+    }
+  }
+  if (!editing) {
+    return (
+      <button onClick={() => setEditing(true)}>
+        <PencilLine size={14} /> Trocar texto
+      </button>
+    );
+  }
+  return (
+    <form
+      className="replace"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (left >= 0) void save();
+      }}
+    >
+      <textarea
+        autoFocus
+        className="mono"
+        value={value}
+        aria-label="Novo texto"
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <p className={`small ${left < 0 ? 'bad' : 'muted'}`}>
+        {left < 0 ? `Passou ${-left} do espaço disponível` : `Cabem mais ${left}`}. Não dá para
+        aumentar, porque o próximo texto vem logo depois.
+      </p>
+      <div className="next">
+        <button className="primary" type="submit" disabled={left < 0}>
+          Trocar
+        </button>
+        <button type="button" onClick={() => setEditing(false)}>
+          Cancelar
+        </button>
+      </div>
+    </form>
   );
 }

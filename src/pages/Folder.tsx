@@ -1,19 +1,36 @@
-import { ChevronDown, ChevronRight, File, FileCode2, FolderOpen, Hammer } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  File,
+  FileCode2,
+  FolderOpen,
+  Hammer,
+  PencilLine,
+  Save,
+  Undo2,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { call } from '../api';
+import { call, pickSave } from '../api';
 import { plural } from '../format';
 import { useApp, useLoad } from '../store';
 import { parents, rows } from '../tree';
 import type { Place } from '../types';
 import { CodeText } from '../ui/CodeText';
+import { Editor } from '../ui/Editor';
 import { Empty, Spinner } from '../ui/common';
 import { VirtualList } from '../ui/VirtualList';
+
+/** Edições ainda não salvas, por amostra e arquivo. */
+const drafts = new Map<string, string>();
 
 type Match = { path: string; line: number; text: string };
 
 /** Navega pela pasta que uma ferramenta gerou, com filtro por nome e busca no conteúdo. */
 export function Folder({ tool, place }: { tool: string; place: Place }) {
-  const { go, fail, run, runningJob, openSample } = useApp();
+  const { sample, go, fail, notify, run, runningJob, openSample, refresh, ask } = useApp();
+  const editable = tool === 'apktool';
+  const draftKey = `${sample?.sha256}/${place.path ?? ''}`;
+  const [draft, setDraftState] = useState<string | null>(null);
   const { data: files } = useLoad<string[]>('files', { tool });
   const [query, setQuery] = useState('');
   const [inside, setInside] = useState(false);
@@ -33,6 +50,54 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
   useEffect(() => {
     if (path) setOpen((current) => new Set([...current, ...parents(path)]));
   }, [path]);
+
+  // Sair do arquivo no meio de uma edição não perde o que foi digitado.
+  useEffect(
+    () => setDraftState(editable ? (drafts.get(draftKey) ?? null) : null),
+    [draftKey, editable],
+  );
+  function setDraft(text: string | null) {
+    if (text === null) drafts.delete(draftKey);
+    else drafts.set(draftKey, text);
+    setDraftState(text);
+  }
+  async function save() {
+    try {
+      await call('saveFile', { path, text: draft });
+      setDraft(null);
+      await refresh();
+      notify('Arquivo salvo. Use Remontar APK quando terminar as edições.');
+    } catch (problem) {
+      fail(problem);
+    }
+  }
+  async function undo() {
+    const yes = await ask({
+      title: 'Voltar este arquivo ao original?',
+      text: `As suas edições em ${path} serão descartadas.`,
+      action: 'Voltar ao original',
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await call('undoFile', { path });
+      setDraft(null);
+      await refresh();
+    } catch (problem) {
+      fail(problem);
+    }
+  }
+  async function saveApk() {
+    try {
+      const name = sample!.name.replace(/(\.apk)?$/i, '-modificado.apk');
+      const target = await pickSave('Salvar APK modificado', name);
+      if (target) notify(`APK salvo em ${await call<string>('exportRebuilt', { path: target })}`);
+    } catch (problem) {
+      fail(problem);
+    }
+  }
+  const edits = new Set(editable ? sample?.edits : []);
+  const building = runningJob('remontar');
 
   const filter = inside ? '' : query.trim().toLowerCase();
   const tree = useMemo(() => {
@@ -113,7 +178,7 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
                 ) : (
                   <File size={13} />
                 )}
-                <span>{row.name}</span>
+                <span className={edits.has(row.key) ? 'edited' : ''}>{row.name}</span>
               </div>
             )}
           />
@@ -131,18 +196,49 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
             <FolderOpen size={13} /> Abrir pasta
           </button>
         </footer>
-        {tool === 'apktool' && (
-          <div className="toolbar">
-            <button
-              disabled={!!runningJob('remontar')}
-              title="Junta de novo os arquivos desta pasta, com as edições que você fez, em remontado.apk"
-              onClick={() => void run('remontar')}
-            >
-              <Hammer size={14} /> Remontar APK
-            </button>
-            <button onClick={() => void call('reveal', { kind: 'amostra' }).catch(fail)}>
-              Ver resultado
-            </button>
+        {editable && (
+          <div className="basket">
+            <h3>Modificar o APK</h3>
+            {edits.size ? (
+              <ul className="links">
+                {[...edits].map((item) => (
+                  <li key={item}>
+                    <button title={item} onClick={() => go({ page: 'codigo', tool, path: item })}>
+                      <span className="name edited">{item.split('/').pop()}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small">Abra um Smali ou um XML e clique em Editar.</p>
+            )}
+            <div className="next">
+              <button
+                className={sample?.rebuilt === 'pronto' ? '' : 'primary'}
+                disabled={!!building}
+                title="Junta os arquivos em um APK novo e assina com uma chave de teste"
+                onClick={() => void run('remontar')}
+              >
+                {building ? <Spinner /> : <Hammer size={14} />}{' '}
+                {building ? 'Remontando' : 'Remontar APK'}
+              </button>
+              {sample?.rebuilt === 'pronto' && !building && (
+                <button className="primary" onClick={() => void saveApk()}>
+                  <Save size={14} /> Salvar APK
+                </button>
+              )}
+            </div>
+            {sample?.rebuilt === 'velho' && (
+              <p className="warn small">
+                Há edições depois da última montagem. Remonte para incluí-las.
+              </p>
+            )}
+            {sample?.rebuilt === 'pronto' && (
+              <p className="muted small">
+                Desinstale o app original antes: a assinatura é outra, e o Android não deixa
+                instalar por cima.
+              </p>
+            )}
           </div>
         )}
       </aside>
@@ -151,6 +247,24 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
           <div className="toolbar">
             <span className="mono breakable">{path}</span>
             <span className="spacer" />
+            {editable && draft !== null && (
+              <>
+                <button className="primary" onClick={() => void save()}>
+                  <Save size={14} /> Salvar
+                </button>
+                <button onClick={() => setDraft(null)}>Cancelar</button>
+              </>
+            )}
+            {editable && draft === null && file?.path === path && !file?.truncated && (
+              <button onClick={() => setDraft(file!.text)}>
+                <PencilLine size={14} /> Editar
+              </button>
+            )}
+            {draft === null && path && edits.has(path) && (
+              <button onClick={() => void undo()}>
+                <Undo2 size={14} /> Voltar ao original
+              </button>
+            )}
             <button
               onClick={() =>
                 void openSample('openOutput', { tool, path }, path.split('/').pop() ?? path)
@@ -160,7 +274,16 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
             </button>
           </div>
         )}
-        {file && file.path === path ? (
+        {draft !== null && path ? (
+          <Editor
+            key={path}
+            value={draft}
+            label={`Editar ${path}`}
+            startLine={place.line}
+            onChange={setDraft}
+            onSave={() => void save()}
+          />
+        ) : file && file.path === path ? (
           <>
             {file.truncated && (
               <p className="muted small pad">Arquivo grande: só os primeiros 3 MB aparecem.</p>

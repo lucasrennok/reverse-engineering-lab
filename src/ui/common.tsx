@@ -1,5 +1,7 @@
-import { Check, Copy, LoaderCircle, type LucideIcon } from 'lucide-react';
+import { Check, Copy, LoaderCircle, Save, Sparkles, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { call, pickSave } from '../api';
+import { count } from '../format';
 import { useApp } from '../store';
 import type { User } from '../types';
 
@@ -122,5 +124,63 @@ export function Users({ users, empty }: { users: User[]; empty: string }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Aparece em qualquer página enquanto houver bytes alterados. */
+export function SavePatched() {
+  const { sample, notify, fail } = useApp();
+  if (!sample?.patches) return null;
+  async function save(name: string) {
+    try {
+      const path = await pickSave('Salvar cópia alterada', name);
+      if (path) notify(`Cópia salva em ${await call<string>('exportPatched', { path })}`);
+    } catch (problem) {
+      fail(problem);
+    }
+  }
+  return (
+    <button
+      className="primary"
+      title="Grava um arquivo novo com as suas alterações. O original não muda."
+      onClick={() => void save(sample.name.replace(/(\.[^.]*)?$/, '-alterado$1'))}
+    >
+      <Save size={15} /> Salvar cópia alterada
+    </button>
+  );
+}
+
+/** Copia um pedido pronto para colar em uma IA. Sem `id`, usa o resumo da análise. */
+export function CopyPrompt({
+  id = '',
+  deep = false,
+  label,
+}: {
+  id?: string;
+  deep?: boolean;
+  label: string;
+}) {
+  const { notify, fail } = useApp();
+  const [busy, setBusy] = useState(false);
+  async function copy() {
+    setBusy(true);
+    try {
+      const text = await call<string>('prompt', { id, on: deep });
+      await navigator.clipboard.writeText(text);
+      notify(`Copiado, ${count(text.length)} letras. Agora é só colar na IA.`);
+    } catch (problem) {
+      fail(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button
+      disabled={busy}
+      title="Copia o código e o contexto com as perguntas prontas. O app não envia nada sozinho."
+      onClick={() => void copy()}
+    >
+      {busy ? <Spinner /> : <Sparkles size={14} />} {label}
+    </button>
   );
 }

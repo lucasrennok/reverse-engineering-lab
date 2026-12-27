@@ -28,7 +28,7 @@ import { call } from './api';
 import { bytes, count } from './format';
 import { SAMPLE_PAGES, useApp } from './store';
 import type { Page, Sample } from './types';
-import { Spinner } from './ui/common';
+import { SavePatched, Spinner } from './ui/common';
 import { FileMap } from './ui/FileMap';
 import { Search } from './ui/Search';
 import { Bytes } from './pages/Bytes';
@@ -230,6 +230,7 @@ export default function App() {
             <span className="muted">Nenhuma amostra aberta</span>
           )}
         </div>
+        <SavePatched />
         <button className="search-button" onClick={() => setSearching(true)}>
           <SearchIcon size={15} />
           <span>Buscar</span>

@@ -1262,8 +1262,8 @@ button.comment {
   line-height: 20px;
 }
 .gutter {
-  width: 48px;
-  padding: 10px 12px 0 0;
+  width: 58px;
+  padding: 0 12px 0 0;
   overflow: hidden;
   text-align: right;
   color: var(--other);
@@ -1307,6 +1307,23 @@ button.link.bad {
 .match {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.edited {
+  color: var(--data);
+}
+.changed-text {
+  border-left: 3px solid var(--data);
+}
+.changed-text small {
+  display: block;
+  color: var(--muted);
+  font-family: var(--ui);
+}
+.replace textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
 }
 
 /* Comparar */

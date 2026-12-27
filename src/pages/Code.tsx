@@ -17,7 +17,7 @@ import { bytes, count, plural } from '../format';
 import { useApp, useLoad } from '../store';
 import type { FunctionDetail, FunctionItem, Line, Place, Target } from '../types';
 import { CodeText } from '../ui/CodeText';
-import { Editable, Empty, Spinner, Users } from '../ui/common';
+import { CopyPrompt, Editable, Empty, Spinner, Users } from '../ui/common';
 import { Graph } from '../ui/Graph';
 import { VirtualList } from '../ui/VirtualList';
 import { Folder } from './Folder';
@@ -30,8 +30,21 @@ const NAMES: Record<string, string> = {
 
 /** Código da amostra: funções do próprio arquivo e pastas recuperadas pelas ferramentas. */
 export function Code() {
-  const { sample, place, go, tools, run, runningJob } = useApp();
+  const { sample, place, go, tools, run, runningJob, ask } = useApp();
   if (!sample) return null;
+  const edits = sample.edits.length;
+  async function start(id: string) {
+    const yes =
+      id !== 'apktool' ||
+      !edits ||
+      (await ask({
+        title: 'Extrair de novo apaga suas edições',
+        text: `${plural(edits, 'arquivo editado volta', 'arquivos editados voltam')} ao original. Para gerar o APK com as edições, use Remontar APK.`,
+        action: 'Extrair e perder edições',
+        danger: true,
+      }));
+    if (yes) await run(id);
+  }
   const hasFunctions = sample.counts.functions > 0;
   const folder = place.tool && sample.outputs.includes(place.tool) ? place.tool : '';
   const view = folder || (hasFunctions ? '' : (sample.outputs[0] ?? ''));
@@ -72,7 +85,7 @@ export function Code() {
             <button
               key={id}
               title={tool.state === 'ok' ? tool.purpose : tool.message}
-              onClick={() => (tool.state === 'ok' ? void run(id) : go({ page: 'configuracoes' }))}
+              onClick={() => (tool.state === 'ok' ? void start(id) : go({ page: 'configuracoes' }))}
             >
               {done ? <RefreshCw size={14} /> : <Play size={14} />}
               {tool.state === 'ok'
@@ -416,6 +429,26 @@ function FunctionView({ id, place }: { id: string; place: Place }) {
           setEditing={setCommenting}
           onSave={(text) => void edit('comment', { id: line?.note ?? id, text })}
         />
+        <h3>Entender com uma IA</h3>
+        <div className="next">
+          <CopyPrompt id={id} label="Copiar função" />
+          {data.calls.some((target) => target.kind === 'function') && (
+            <CopyPrompt id={id} deep label="Copiar com as que ela chama" />
+          )}
+        </div>
+        {sample?.kind === 'apk' && <h3>Modificar</h3>}
+        {data.smali ? (
+          <button onClick={() => go({ page: 'codigo', tool: 'apktool', ...data.smali! })}>
+            <PencilLine size={14} /> Editar no Smali
+          </button>
+        ) : (
+          sample?.kind === 'apk' && (
+            <p className="muted small">
+              Use Recuperar com Apktool, no alto da página. Depois este método pode ser editado e o
+              APK, remontado.
+            </p>
+          )
+        )}
         <h3>Quem chama</h3>
         <Users
           users={data.callers}

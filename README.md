@@ -6,19 +6,27 @@ A ideia central é que tudo leva a tudo. Um sinal leva à importação, a import
 
 ## O que dá para fazer
 
-| Página          | Para quê                                                                                                  |
-| --------------- | --------------------------------------------------------------------------------------------------------- |
-| **Resumo**      | Identificação, hashes, proteções, seções, com o que foi feito e sinais que merecem atenção, com evidência |
-| **Código**      | Funções com assembly (x86, x64, ARM64, ARM) ou bytecode Android, lado a lado com C ou Java recuperado     |
-| **Textos**      | Strings ASCII, UTF-8 e UTF-16 separadas por tipo (URL, IP, registro, segredo...) e as funções que as usam |
-| **Importações** | APIs do Windows, do Linux ou do Android e quem chama cada uma                                             |
-| **Pacote**      | Manifesto, permissões e componentes do APK; abre um `.so` ou `.dex` de dentro como nova amostra           |
-| **Bytes**       | Hexadecimal com busca, edição e exportação de uma cópia alterada                                          |
-| **Relatório**   | Anotações e exportação em HTML, Markdown ou JSON                                                          |
-| **Tarefas**     | Andamento, saída ao vivo e cancelamento das ferramentas externas                                          |
-| **Erros**       | O que falhou, a saída técnica completa e como resolver                                                    |
+| Página          | Para quê                                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Resumo**      | Identificação, hashes, proteções, seções, com o que foi feito e sinais que merecem atenção, com evidência                           |
+| **Código**      | Funções com assembly (x86, x64, ARM64, ARM) ou bytecode Android, em lista ou gráfico de fluxo, lado a lado com C ou Java recuperado |
+| **Textos**      | Strings ASCII, UTF-8 e UTF-16 separadas por tipo (URL, IP, registro, segredo...) e as funções que as usam                           |
+| **Importações** | APIs do Windows, do Linux ou do Android e quem chama cada uma                                                                       |
+| **Pacote**      | Manifesto, permissões e componentes do APK; abre um `.so` ou `.dex` de dentro como nova amostra                                     |
+| **Bytes**       | Hexadecimal com busca, edição e exportação de uma cópia alterada                                                                    |
+| **Comparar**    | Duas versões de um programa: funções que mudaram, instrução por instrução, textos, importações e arquivos                           |
+| **Relatório**   | Anotações e exportação em HTML, Markdown ou JSON                                                                                    |
+| **Regras**      | Editor de regras YARA com modelos, guia, conferência de erros e teste na amostra                                                    |
+| **Tarefas**     | Andamento, saída ao vivo e cancelamento das ferramentas externas                                                                    |
+| **Erros**       | O que falhou, a saída técnica completa e como resolver                                                                              |
 
 A faixa no topo é o arquivo inteiro, do primeiro ao último byte: a cor diz o que há em cada trecho, a altura é a entropia e o vermelho indica conteúdo compactado ou cifrado. Clique nela para ir até lá.
+
+### Regras YARA
+
+Clique em **Usar em regra** nas páginas Textos, Código ou Bytes para separar trechos e depois em **Criar regra com eles**. Trechos de código já saem com `??` nos endereços que mudam a cada compilação. As regras salvas rodam em todo arquivo aberto e aparecem no Resumo e no relatório. Em APK, a busca também passa pelo DEX e pelo manifesto.
+
+Elas são arquivos `.yar` comuns, então regras de outras pessoas podem ser copiadas para a pasta (**Regras > Abrir pasta**). Por segurança, `include` fica desligado.
 
 ### Atalhos
 
@@ -77,6 +85,8 @@ src-tauri/
     src/native/          PE, ELF, funções, referências e desmontagem
     src/android/         APK, manifesto binário e DEX
     src/rules.rs         regras dos sinais
+    src/yara.rs          regras YARA e trechos prontos
+    src/compare.rs       comparação entre versões
     src/tools.rs         detecção e comandos das ferramentas
     src/jobs.rs          processos em segundo plano
 ```

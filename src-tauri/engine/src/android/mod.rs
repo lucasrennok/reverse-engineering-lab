@@ -21,6 +21,8 @@ pub struct Entry {
     pub name: String,
     pub size: u64,
     pub packed: u64,
+    /// Muda quando o conteúdo muda; é o que a comparação usa.
+    pub crc: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,7 +105,7 @@ pub fn contents(archive: &mut Archive) -> (Vec<Entry>, Vec<MapCell>) {
             Area::Other
         };
         map.push(MapCell { offset: file.header_start(), entropy: 0.0, area, name: name.clone() });
-        entries.push(Entry { name, size: file.size(), packed: file.compressed_size() });
+        entries.push(Entry { name, size: file.size(), packed: file.compressed_size(), crc: file.crc32() });
     }
     map.sort_by_key(|cell| cell.offset);
     (entries, map)

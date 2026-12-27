@@ -4,6 +4,7 @@
 pub mod analyze;
 pub mod android;
 mod bytes;
+mod compare;
 pub mod error;
 pub mod jobs;
 pub mod model;
@@ -16,6 +17,7 @@ pub mod store;
 mod strings;
 pub mod tools;
 pub mod view;
+mod yara;
 
 use error::{AppError, Result};
 use jobs::{Jobs, Outcome, Start};
@@ -34,12 +36,17 @@ use std::time::Duration;
 use store::{Parent, Project, Store};
 use tools::Toolset;
 use view::View;
+use yara::Rules;
 
 /// Amostra aberta e o trabalho salvo dela.
 struct Session {
     analysis: Arc<Analysis>,
     project: Project,
     pseudo: PseudoMap,
+    /// O que as regras YARA salvas encontraram.
+    yara: Vec<Value>,
+    /// Outra amostra, aberta só para comparar.
+    other: Option<(Arc<Analysis>, Project)>,
 }
 
 pub struct Engine {
@@ -48,6 +55,7 @@ pub struct Engine {
     session: Mutex<Option<Session>>,
     tools: Mutex<Toolset>,
     jobs: Jobs,
+    rules: Rules,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,12 +107,14 @@ impl Engine {
     pub fn new(dir: PathBuf) -> Arc<Self> {
         let store = Store::open(dir);
         let settings = RwLock::new(store.settings());
+        let rules = Rules { dir: store.dir.join("regras") };
         Arc::new(Self {
             store,
             settings,
             session: Mutex::new(None),
             tools: Mutex::new(Toolset::default()),
             jobs: Jobs::default(),
+            rules,
         })
     }
 
@@ -191,6 +201,25 @@ impl Engine {
             "undoPatches" => self.undo_patches(a.offset, a.len),
             "exportPatched" => self.export_patched(Path::new(&a.path)),
             "report" => self.report(&a.format, &a.path),
+            "compare" => self.compare(Path::new(&a.path)),
+            "compareFunction" => self.compare_function(&a.id, &a.target),
+            "rules" => Ok(json!(self.rules.list())),
+            "readRule" => Ok(json!(self.rules.read(&a.name)?)),
+            "saveRule" => {
+                self.rules.save(&a.name, &a.text, a.on)?;
+                self.scan_rules()
+            }
+            "deleteRule" => {
+                self.rules.delete(&a.name)?;
+                self.scan_rules()
+            }
+            "checkRule" => Ok(yara::check(&a.text)),
+            "testRule" => {
+                // O teste pode demorar; não segura a amostra enquanto isso.
+                let analysis = self.with(|s| Ok(s.analysis.clone()))?;
+                Ok(json!(yara::scan(&analysis, "Esta regra", &a.text)?))
+            }
+            "snippet" => self.snippet(&a),
             "tools" => reply(&lock(&self.tools).statuses),
             "detectTools" => self.detect_tools(),
             "run" => self.run(&a.tool, &a.target),
@@ -250,7 +279,11 @@ impl Engine {
         for warning in &analysis.warnings {
             self.store.log("aviso", &analysis.name, AppError::new("Análise", warning));
         }
-        let mut session = Session { analysis, project, pseudo: PseudoMap::new() };
+        let (yara, problems) = self.rules.scan_all(&analysis);
+        for problem in problems {
+            self.store.log("aviso", &analysis.name, problem);
+        }
+        let mut session = Session { analysis, project, pseudo: PseudoMap::new(), yara, other: None };
         self.load_pseudo(&mut session);
         *lock(&self.session) = Some(session);
         Ok(self.current())
@@ -318,6 +351,7 @@ impl Engine {
                 "imports": a.imports.len(), "exports": a.exports.len(),
                 "entries": a.package.as_ref().map_or(0, |p| p.entries.len()), "decompiled": s.pseudo.len(),
             },
+            "yara": s.yara, "canGraph": !a.native.as_ref().is_some_and(|n| matches!(n.arch, Arch::Arm | Arch::Unsupported)),
             "outputs": self.output_folders(&a.sha256),
             "tools": tools_for(a.kind), "notes": s.project.notes, "patches": s.project.patches.len(), "parent": s.project.parent,
         })
@@ -629,6 +663,74 @@ impl Engine {
         Ok(json!(hits))
     }
 
+    // ---- Comparação e regras -------------------------------------------
+
+    fn compare(&self, path: &Path) -> Result<Value> {
+        let area = "Comparar";
+        let (mine, project) = self.with(|s| Ok((s.analysis.clone(), s.project.clone())))?;
+        let theirs = Arc::new(analyze::load(path, &self.settings())?);
+        let native = |a: &Analysis| a.native.as_ref().map(|n| n.arch);
+        if native(&mine) != native(&theirs) || mine.functions.is_empty() != theirs.functions.is_empty() {
+            return Err(AppError::new(area, "Os dois arquivos são de tipos diferentes")
+                .detail(format!("{} e {}", mine.kind.label(), theirs.kind.label()))
+                .hint("Compare duas versões do mesmo programa, na mesma arquitetura."));
+        }
+        let other = self.store.project(&theirs.sha256);
+        let result = compare::summary(
+            &View { analysis: &mine, project: &project },
+            &View { analysis: &theirs, project: &other },
+        );
+        let mut guard = lock(&self.session);
+        let session = guard.as_mut().filter(|s| s.analysis.sha256 == mine.sha256).ok_or_else(no_sample)?;
+        session.other = Some((theirs, other));
+        Ok(result)
+    }
+
+    fn compare_function(&self, id: &str, other: &str) -> Result<Value> {
+        let (id, target) = (address(id)?, address(other)?);
+        self.with(|s| {
+            let (analysis, project) =
+                s.other.as_ref().ok_or_else(|| AppError::new("Comparar", "Escolha de novo o arquivo para comparar"))?;
+            compare::function(&s.view(), &View { analysis, project }, id, target)
+                .ok_or_else(|| AppError::new("Comparar", "Função não encontrada"))
+        })
+    }
+
+    fn scan_rules(&self) -> Result<Value> {
+        let Ok(analysis) = self.with(|s| Ok(s.analysis.clone())) else {
+            return Ok(Value::Null);
+        };
+        // Problemas de compilação aparecem no próprio editor; aqui interessa o resultado.
+        let (yara, _) = self.rules.scan_all(&analysis);
+        let mut guard = lock(&self.session);
+        if let Some(session) = guard.as_mut().filter(|s| s.analysis.sha256 == analysis.sha256) {
+            session.yara = yara;
+        }
+        Ok(Value::Null)
+    }
+
+    /// Transforma um achado da análise em um pedaço de regra YARA.
+    fn snippet(&self, a: &Args) -> Result<Value> {
+        self.with(|s| {
+            let analysis = &s.analysis;
+            let missing = || AppError::new("Regras YARA", "Não há bytes no arquivo para usar aqui");
+            let (kind, text) = match a.kind.as_str() {
+                "texto" => ("texto", yara::text_snippet(analysis.strings.get(a.index).ok_or_else(missing)?)),
+                "codigo" => {
+                    let count = a.len.clamp(1, 40);
+                    let code = yara::code_snippet(analysis, address(&a.id)?, &a.target, count).ok_or_else(missing)?;
+                    ("codigo", code)
+                }
+                _ => {
+                    let start = usize::try_from(a.offset).unwrap_or(usize::MAX);
+                    let end = start.saturating_add(a.len.clamp(1, 64)).min(analysis.bytes.len());
+                    ("bytes", yara::bytes_snippet(analysis.bytes.get(start..end).ok_or_else(missing)?))
+                }
+            };
+            Ok(json!({ "kind": kind, "text": text }))
+        })
+    }
+
     // ---- Saída das ferramentas ----------------------------------------
 
     fn output_folders(&self, sha256: &str) -> Vec<&'static str> {
@@ -669,9 +771,9 @@ impl Engine {
     fn report(&self, format: &str, path: &str) -> Result<Value> {
         let text = self.with(|s| {
             Ok(match format {
-                "json" => report::json(&s.view()),
-                "md" => report::markdown(&s.view()),
-                _ => report::html(&s.view()),
+                "json" => report::json(&s.view(), &s.yara),
+                "md" => report::markdown(&s.view(), &s.yara),
+                _ => report::html(&s.view(), &s.yara),
             })
         })?;
         if path.is_empty() {
@@ -789,6 +891,10 @@ impl Engine {
     fn reveal(&self, kind: &str) -> Result<Value> {
         let target = match kind {
             "dados" => self.store.dir.display().to_string(),
+            "regras" => {
+                let _ = fs::create_dir_all(self.rules.dir());
+                self.rules.dir().display().to_string()
+            }
             "logs" => self.store.dir.join("logs.txt").display().to_string(),
             "amostra" => self.with(|s| Ok(self.store.sample_dir(&s.analysis.sha256).display().to_string()))?,
             "pasta" => self.with(|s| {

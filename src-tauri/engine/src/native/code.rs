@@ -1,7 +1,7 @@
 //! Descoberta de funções, referências cruzadas e desmontagem.
 
 use super::Image;
-use crate::model::{Arch, Function, RefKind, Section, Xref, Xrefs};
+use crate::model::{Arch, Function, Native, RefKind, Section, Xref, Xrefs};
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, Instruction, IntelFormatter, OpKind};
 use std::collections::{BTreeMap, HashMap};
 use yaxpeax_arch::{Decoder as _, U8Reader};
@@ -241,7 +241,13 @@ pub struct Line {
     pub args: String,
     /// Endereço para onde a instrução aponta (salto, chamada ou dado).
     pub target: Option<u64>,
+    /// Para onde a execução pode desviar. Mais de um destino só em tabelas de switch.
+    pub jumps: Vec<u64>,
     pub flow: &'static str,
+}
+
+fn near_jumps(flow: &str, target: Option<u64>) -> Vec<u64> {
+    target.filter(|_| matches!(flow, "jump" | "branch")).into_iter().collect()
 }
 
 /// Desmonta um trecho contínuo. `thumb` só importa em ARM de 32 bits.
@@ -300,6 +306,7 @@ fn disassemble_x86(code: &[u8], va: u64, bits: u32, limit: usize) -> Vec<Line> {
             len: instruction.len(),
             op: op.to_string(),
             args: args.trim().to_string(),
+            jumps: near_jumps(flow, target),
             target,
             flow,
         });
@@ -365,7 +372,7 @@ fn disassemble_arm64(code: &[u8], va: u64, limit: usize) -> Vec<Line> {
             let prefix = args.rsplit_once(',').map(|(p, _)| format!("{p}, ")).unwrap_or_default();
             args = format!("{prefix}0x{target:x}");
         }
-        lines.push(Line { va: ip, len: 4, op, args, target, flow });
+        lines.push(Line { va: ip, len: 4, op, args, jumps: near_jumps(flow, target), target, flow });
     }
     lines
 }
@@ -390,8 +397,147 @@ fn disassemble_arm(code: &[u8], va: u64, thumb: bool, limit: usize) -> Vec<Line>
         } else {
             ""
         };
-        lines.push(Line { va: va + at as u64, len, op, args, target: None, flow });
+        lines.push(Line { va: va + at as u64, len, op, args, target: None, jumps: Vec::new(), flow });
         at += len;
     }
     lines
+}
+
+/// Tipo de endereço que uma instrução ARM64 carrega: muda a cada compilação.
+fn arm64_relative(word: u32) -> bool {
+    word & 0x7c00_0000 == 0x1400_0000 || word & 0x1f00_0000 == 0x1000_0000
+}
+
+/// `add`/`ldr` com deslocamento de página logo depois de um ADRP no mesmo registrador.
+fn arm64_page_offset(word: u32, pages: &mut u32) -> bool {
+    let (rd, rn) = (word & 31, word >> 5 & 31);
+    if word & 0x9f00_0000 == 0x9000_0000 {
+        *pages |= 1 << rd;
+        return false;
+    }
+    let uses = word & 0xffc0_0000 == 0x9100_0000 || word & 0x3b00_0000 == 0x3900_0000;
+    uses && *pages >> rn & 1 == 1
+}
+
+fn is_pointer(value: u64, native: &Native, mapped: &impl Fn(u64) -> bool) -> bool {
+    native.base >= 0x1_0000 && value > 0xffff && mapped(value)
+}
+
+/// Resumo da função que não depende de onde ela foi carregada, e o tipo de cada instrução.
+pub fn print(code: &[u8], va: u64, native: &Native, mapped: impl Fn(u64) -> bool) -> (u64, Vec<u32>) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    let mut tokens = Vec::new();
+    match native.arch {
+        Arch::X86 => {
+            let mut decoder = Decoder::with_ip(native.bits, code, va, DecoderOptions::NONE);
+            let mut padding = 0;
+            while decoder.can_decode() {
+                let i = decoder.decode();
+                // Preenchimento entre funções varia com o alinhamento.
+                if matches!(i.mnemonic(), iced_x86::Mnemonic::Int3 | iced_x86::Mnemonic::Nop) {
+                    padding += 1;
+                    continue;
+                }
+                std::mem::take(&mut padding).hash(&mut hasher);
+                let token = i.code() as u32;
+                token.hash(&mut hasher);
+                tokens.push(token);
+                for n in 0..i.op_count() {
+                    match i.op_kind(n) {
+                        OpKind::Register => (i.op_register(n) as u32).hash(&mut hasher),
+                        OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64 => {}
+                        OpKind::Memory => {
+                            (i.memory_base() as u32, i.memory_index() as u32, i.memory_index_scale()).hash(&mut hasher);
+                            let place = i.memory_displacement64();
+                            if !i.is_ip_rel_memory_operand() && !is_pointer(place, native, &mapped) {
+                                place.hash(&mut hasher);
+                            }
+                        }
+                        _ => {
+                            let value = i.try_immediate(n).unwrap_or(0);
+                            if !is_pointer(value, native, &mapped) {
+                                value.hash(&mut hasher);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Arch::Arm64 => {
+            let mut pages = 0;
+            for chunk in code.as_chunks::<4>().0 {
+                let word = u32::from_le_bytes(*chunk);
+                let kept = if word & 0xfc00_0000 == 0x9400_0000 || word & 0xfc00_0000 == 0x1400_0000 {
+                    word & 0xfc00_0000
+                } else if arm64_relative(word) {
+                    word & 0x9f00_001f
+                } else if arm64_page_offset(word, &mut pages) {
+                    word & !(0xfff << 10)
+                } else {
+                    word
+                };
+                kept.hash(&mut hasher);
+                tokens.push(word >> 21);
+            }
+        }
+        _ => {
+            code.hash(&mut hasher);
+            tokens.extend(code.as_chunks::<2>().0.iter().map(|c| u32::from(u16::from_le_bytes(*c))));
+        }
+    }
+    (hasher.finish(), tokens)
+}
+
+/// Bytes de cada instrução em formato YARA, com ?? no que depende de endereço, e o texto dela.
+pub fn pattern(
+    code: &[u8],
+    va: u64,
+    native: &Native,
+    mapped: impl Fn(u64) -> bool,
+    count: usize,
+) -> Vec<(String, String)> {
+    let lines = disassemble(code, va, native.arch, native.bits, !va.is_multiple_of(4), count);
+    let mut decoder = Decoder::with_ip(native.bits, code, va, DecoderOptions::NONE);
+    let mut pages = 0;
+    lines
+        .into_iter()
+        .map(|line| {
+            let at = (line.va - va) as usize;
+            let bytes = &code[at..(at + line.len).min(code.len())];
+            let mut hidden = 0..0;
+            match native.arch {
+                Arch::X86 => {
+                    let i = decoder.decode();
+                    let offsets = decoder.get_constant_offsets(&i);
+                    let displacement =
+                        offsets.displacement_offset()..offsets.displacement_offset() + offsets.displacement_size();
+                    let immediate = offsets.immediate_offset()..offsets.immediate_offset() + offsets.immediate_size();
+                    let memory = i.is_ip_rel_memory_operand() || is_pointer(i.memory_displacement64(), native, &mapped);
+                    if offsets.has_displacement() && memory {
+                        hidden = displacement;
+                    } else if offsets.has_immediate()
+                        && (i.near_branch_target() != 0
+                            || (0..i.op_count()).any(|n| is_pointer(i.try_immediate(n).unwrap_or(0), native, &mapped)))
+                    {
+                        hidden = immediate;
+                    }
+                }
+                Arch::Arm64 if bytes.len() == 4 => {
+                    let word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    let page = arm64_page_offset(word, &mut pages);
+                    if arm64_relative(word) || page {
+                        hidden = 0..if page { 3 } else { 4 };
+                    }
+                }
+                _ => {}
+            }
+            let text: Vec<String> = bytes
+                .iter()
+                .enumerate()
+                .map(|(n, b)| if hidden.contains(&n) { "??".into() } else { format!("{b:02X}") })
+                .collect();
+            (text.join(" "), format!("{} {}", line.op, line.args).trim().to_string())
+        })
+        .collect()
 }

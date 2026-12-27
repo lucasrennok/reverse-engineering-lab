@@ -242,9 +242,9 @@ impl Dex {
             let (flow, id) = match op {
                 0x1a | 0x1b => ("", Some(string_id(dex, value))),
                 0x6e..=0x72 | 0x74..=0x78 | 0xfa | 0xfb if value < self.methods.len() => ("call", Some(target(value))),
-                0x0e..=0x11 => ("ret", None),
+                0x0e..=0x11 | 0x27 => ("ret", None),
                 0x28..=0x2a => ("jump", None),
-                0x32..=0x3d => ("branch", None),
+                0x2b | 0x2c | 0x32..=0x3d => ("branch", None),
                 _ => ("", None),
             };
             lines.push(Line {
@@ -253,14 +253,67 @@ impl Dex {
                 op: if matches!(format, Format::Payload) { "tabela".into() } else { MNEMONICS[op as usize].into() },
                 args,
                 target: id,
+                jumps: self.jumps(format, op, p, at),
                 flow,
             });
         });
         lines
     }
 
+    /// Bytes de cada instrução em formato YARA. Índices de textos e métodos mudam a cada compilação e viram ??.
+    pub fn pattern(&self, index: usize, from: u64, count: usize) -> Vec<(String, String)> {
+        let Some(base) = self.code_offset(index) else {
+            return Vec::new();
+        };
+        self.listing(0, index, |_| 0, usize::MAX)
+            .into_iter()
+            .skip_while(|line| line.va < from)
+            .take(count)
+            .map(|line| {
+                let at = base + line.va as usize * 2;
+                let bytes = self.data.get(at..at + line.len).unwrap_or(&[]);
+                let indexed = bytes.first().is_some_and(
+                    |op| matches!(op, 0x1a..=0x1c | 0x1f | 0x20 | 0x22..=0x25 | 0x52..=0x78 | 0xfa..=0xff),
+                );
+                let text: Vec<String> = bytes
+                    .iter()
+                    .enumerate()
+                    .map(|(n, b)| if indexed && (2..4).contains(&n) { "??".into() } else { format!("{b:02X}") })
+                    .collect();
+                (text.join(" "), format!("{} {}", line.op, line.args).trim().replace(['\n', '\r'], " "))
+            })
+            .collect()
+    }
+
     pub fn code_offset(&self, index: usize) -> Option<usize> {
         self.methods.get(index)?.code.map(|(base, _)| base)
+    }
+
+    /// Destinos do desvio, em unidades desde o começo do método.
+    fn jumps(&self, format: Format, op: u8, p: usize, at: usize) -> Vec<u64> {
+        use Format::*;
+        let word = |i: usize| u32_at(&self.data, p + i * 2).unwrap_or(0) as i32;
+        let half = |i: usize| i64::from(u16_at(&self.data, p + i * 2).unwrap_or(0) as i16);
+        let land = |delta: i64| u64::try_from(at as i64 + delta).ok();
+        match (format, op) {
+            (F10t, _) => land(half(0) >> 8).into_iter().collect(),
+            (F20t | F21t | F22t, _) => land(half(1)).into_iter().collect(),
+            (F30t, _) => land(i64::from(word(1))).into_iter().collect(),
+            (F31t, 0x2b | 0x2c) => {
+                // Tabela: identificação, quantidade e então os destinos (packed) ou chaves e destinos (sparse).
+                let Some(table) = p.checked_add_signed(word(1) as isize * 2) else {
+                    return Vec::new();
+                };
+                let count = u16_at(&self.data, table + 2).unwrap_or(0) as usize;
+                let first = if op == 0x2b { table + 8 } else { table + 4 + count * 4 };
+                let mut out: Vec<u64> =
+                    (0..count).filter_map(|i| land(i64::from(u32_at(&self.data, first + i * 4)? as i32))).collect();
+                out.sort_unstable();
+                out.dedup();
+                out
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn operands(&self, format: Format, op: u8, at: usize, unit: &dyn Fn(usize) -> u16) -> String {

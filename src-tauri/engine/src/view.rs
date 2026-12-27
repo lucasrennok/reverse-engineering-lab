@@ -250,8 +250,16 @@ impl View<'_> {
                     a.native.is_some() && self.project.patches.range(offset..offset + line.len as u64).next().is_some();
                 // No DEX a posição recomeça em cada método, então a chave leva o método junto.
                 let note = if a.native.is_some() { at.clone() } else { format!("{own}{at}") };
+                let place = |at: u64| if a.native.is_some() { key(at) } else { format!(":{at:04x}") };
+                let inside = |at: u64| lines.binary_search_by_key(&at, |l| l.va).is_ok();
+                let jumps: Vec<String> = line.jumps.iter().copied().filter(|&j| inside(j)).map(place).collect();
+                // No DEX o destino do salto não tem id global; leva para a linha do próprio método.
+                let target = target.or_else(|| match jumps.as_slice() {
+                    [only] => Some(Target { kind: "local", id: only.clone(), label: String::new() }),
+                    _ => None,
+                });
                 json!({
-                    "at": at, "offset": offset, "bytes": crate::bytes::hex(&bytes), "op": line.op, "args": line.args,
+                    "jumps": jumps, "at": at, "offset": offset, "bytes": crate::bytes::hex(&bytes), "op": line.op, "args": line.args,
                     "flow": line.flow, "target": target, "changed": changed,
                     "comment": self.project.comments.get(&note).filter(|_| note != own), "note": note,
                 })

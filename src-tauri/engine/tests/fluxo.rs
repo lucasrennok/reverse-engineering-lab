@@ -177,3 +177,76 @@ fn configuracoes_sao_salvas() {
     assert_eq!(again["settings"]["theme"], "light");
     assert_eq!(again["settings"]["minString"], 8);
 }
+
+#[test]
+fn regra_yara_do_trecho_ate_o_resultado() {
+    black_box(MARK.as_ptr());
+    let lab = Lab::new("yara");
+    let sample = open(&lab, &std::env::current_exe().unwrap());
+    let found = lab.call("strings", json!({ "query": MARK }));
+    let text = lab.call("snippet", json!({ "kind": "texto", "index": found["items"][0]["index"] }));
+    let code = lab.call("snippet", json!({ "kind": "codigo", "id": sample["entry"], "len": 8 }));
+    assert!(code["text"].as_str().unwrap().contains("//"), "o trecho explica cada instrução: {code}");
+    let rule = format!(
+        "rule teste : estudo {{\n  meta:\n    descricao = \"exemplo\"\n  strings:\n    $t = {}\n    $c = {}\n  condition:\n    all of them\n}}\n",
+        text["text"].as_str().unwrap(),
+        code["text"].as_str().unwrap()
+    );
+    assert!(lab.call("checkRule", json!({ "text": rule }))["problem"].is_null(), "{rule}");
+    let hits = lab.call("testRule", json!({ "text": rule }));
+    assert_eq!(hits[0]["rule"], "teste");
+    assert_eq!(hits[0]["meta"][0], json!(["descricao", "exemplo"]));
+
+    lab.call("saveRule", json!({ "name": "minha", "text": rule, "on": true }));
+    assert!(lab.engine.call("saveRule", json!({ "name": "minha", "text": "", "on": true })).is_err());
+    assert_eq!(lab.call("summary", json!({}))["yara"][0]["rule"], "teste");
+    // Um arquivo quebrado não impede os outros nem a abertura da amostra.
+    lab.call("saveRule", json!({ "name": "quebrada", "text": "rule {", "on": true }));
+    assert_eq!(open(&lab, &std::env::current_exe().unwrap())["yara"].as_array().unwrap().len(), 1);
+    lab.call("deleteRule", json!({ "name": "minha" }));
+    assert!(lab.call("summary", json!({}))["yara"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn comparacao_acha_exatamente_a_funcao_alterada() {
+    let lab = Lab::new("comparar");
+    let path = lab.write("a.bin", &fs::read(std::env::current_exe().unwrap()).unwrap());
+    open(&lab, &path);
+    let same = lab.call("compare", json!({ "path": path }));
+    assert_eq!(same["identical"], true);
+    assert_eq!(same["counts"]["changed"], 0);
+
+    // Anula a primeira instrução de uma função comum e compara com a cópia.
+    let functions = lab.call("functions", json!({ "query": "analisa_alguma_coisa", "sort": "tamanho" }));
+    let id = functions["items"][0]["id"].clone();
+    lab.call("patchCode", json!({ "id": id, "action": "nop" }));
+    let copy = lab.dir.join("b.bin");
+    lab.call("exportPatched", json!({ "path": copy }));
+    lab.call("undoPatches", json!({}));
+    let diff = lab.call("compare", json!({ "path": copy }));
+    assert_eq!(diff["counts"]["changed"], 1, "{}", diff["counts"]);
+    let pair = &diff["changed"][0];
+    assert_eq!(pair["here"]["id"], id);
+    let rows = lab.call("compareFunction", json!({ "id": id, "target": pair["there"]["id"] }));
+    let different = rows["rows"].as_array().unwrap().iter().filter(|r| r["same"] == false).count();
+    assert!((1..=8).contains(&different), "{different}");
+}
+
+#[inline(never)]
+#[no_mangle]
+extern "C" fn analisa_alguma_coisa(value: u64) -> u64 {
+    (0..value).map(|x| x.rotate_left(3) ^ black_box(value)).fold(7, u64::wrapping_mul)
+}
+
+#[test]
+fn saltos_ligam_instrucoes_da_mesma_funcao() {
+    black_box(analisa_alguma_coisa(black_box(5)));
+    let lab = Lab::new("saltos");
+    open(&lab, &std::env::current_exe().unwrap());
+    let functions = lab.call("functions", json!({ "query": "analisa_alguma_coisa" }));
+    let function = lab.call("function", json!({ "id": functions["items"][0]["id"] }));
+    let lines = function["lines"].as_array().unwrap();
+    let jumps: Vec<&Value> = lines.iter().flat_map(|l| l["jumps"].as_array().unwrap()).collect();
+    assert!(!jumps.is_empty());
+    assert!(jumps.iter().all(|jump| lines.iter().any(|l| l["at"] == **jump)));
+}

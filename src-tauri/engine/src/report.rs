@@ -3,7 +3,7 @@
 use crate::model::*;
 use crate::store::{now, Project};
 use crate::view::View;
-use serde_json::json;
+use serde_json::{json, Value};
 
 const NETWORK: &[&str] = &["url", "ip", "dominio", "email"];
 
@@ -38,7 +38,7 @@ fn network(a: &Analysis) -> Vec<&str> {
     list
 }
 
-pub fn json(view: &View) -> String {
+pub fn json(view: &View, yara: &[Value]) -> String {
     let a = view.analysis;
     let functions: Vec<_> = worked(view)
         .into_iter()
@@ -48,13 +48,13 @@ pub fn json(view: &View) -> String {
         "generatedAt": now(), "file": a.name, "kind": a.kind, "size": a.bytes.len(),
         "md5": a.md5, "sha1": a.sha1, "sha256": a.sha256,
         "facts": a.facts, "protections": a.protections, "sections": a.sections, "findings": a.findings,
-        "network": network(a), "imports": a.imports, "exports": a.exports,
+        "network": network(a), "yara": yara, "imports": a.imports, "exports": a.exports,
         "functions": functions, "notes": view.project.notes, "patches": view.project.patches,
     });
     serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
-pub fn markdown(view: &View) -> String {
+pub fn markdown(view: &View, yara: &[Value]) -> String {
     let a = view.analysis;
     let cell = |text: &str| text.replace('|', "\\|").replace(['\n', '\r'], " ");
     let mut out = format!("# Análise de {}\n\n", a.name);
@@ -97,6 +97,13 @@ pub fn markdown(view: &View) -> String {
             .then(|| format!("| `{}` | {place} | {} |", cell(&view.name(owner)), cell(text)))
     });
     table("Comentários no código", "| Função | Instrução | Comentário |", comments.collect());
+    let rules = yara.iter().map(|m| {
+        let hits: Vec<&str> =
+            m["hits"].as_array().into_iter().flatten().filter_map(|h| h["preview"].as_str()).take(5).collect();
+        let place = m["place"].as_str().filter(|p| !p.is_empty()).unwrap_or("arquivo");
+        format!("| {} | {place} | {} |", m["rule"].as_str().unwrap_or(""), cell(&hits.join(", ")))
+    });
+    table("Regras YARA que bateram", "| Regra | Onde | Trechos |", rules.collect());
     if !a.findings.is_empty() {
         out += "## Sinais encontrados\n\n";
         for f in &a.findings {
@@ -127,11 +134,11 @@ pub fn markdown(view: &View) -> String {
 }
 
 /// Converte só o Markdown que `markdown` gera; não é um conversor genérico.
-pub fn html(view: &View) -> String {
+pub fn html(view: &View, yara: &[Value]) -> String {
     let mut body = String::new();
     let mut open = "";
     let mut header = false;
-    for line in markdown(view).lines() {
+    for line in markdown(view, yara).lines() {
         let kind = if line.starts_with("- ") {
             "ul"
         } else if line.starts_with('|') {

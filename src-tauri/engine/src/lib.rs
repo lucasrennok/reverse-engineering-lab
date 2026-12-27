@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod model;
 pub mod native;
 pub mod outputs;
+mod prompt;
 pub mod report;
 mod rules;
 pub mod settings;
@@ -201,6 +202,11 @@ impl Engine {
             "undoPatches" => self.undo_patches(a.offset, a.len),
             "exportPatched" => self.export_patched(Path::new(&a.path)),
             "report" => self.report(&a.format, &a.path),
+            "replaceText" => self.replace_text(a.index, &a.text),
+            "saveFile" => self.save_file(&a.path, Some(&a.text)),
+            "undoFile" => self.save_file(&a.path, None),
+            "exportRebuilt" => self.export_rebuilt(Path::new(&a.path)),
+            "prompt" => self.prompt(&a.id, a.on),
             "compare" => self.compare(Path::new(&a.path)),
             "compareFunction" => self.compare_function(&a.id, &a.target),
             "rules" => Ok(json!(self.rules.list())),
@@ -351,6 +357,7 @@ impl Engine {
                 "imports": a.imports.len(), "exports": a.exports.len(),
                 "entries": a.package.as_ref().map_or(0, |p| p.entries.len()), "decompiled": s.pseudo.len(),
             },
+            "edits": self.edits(&a.sha256), "rebuilt": self.rebuilt(&a.sha256),
             "yara": s.yara, "canGraph": !a.native.as_ref().is_some_and(|n| matches!(n.arch, Arch::Arm | Arch::Unsupported)),
             "outputs": self.output_folders(&a.sha256),
             "tools": tools_for(a.kind), "notes": s.project.notes, "patches": s.project.patches.len(), "parent": s.project.parent,
@@ -374,7 +381,7 @@ impl Engine {
 
     fn function(&self, id: &str) -> Result<Value> {
         let id = address(id)?;
-        let (mut value, sha256, class) = self.with(|s| {
+        let (mut value, sha256, class, place) = self.with(|s| {
             let mut value = s
                 .view()
                 .function(id)
@@ -387,8 +394,18 @@ impl Engine {
                 json!({ "tool": "ghidra", "code": code })
             });
             let class = s.analysis.function(id).filter(|_| !s.analysis.dex.is_empty()).map(|f| f.group.clone());
-            Ok((value, s.analysis.sha256.clone(), class))
+            let (d, m) = android::dex::split_id(id);
+            let place = s.analysis.dex.get(d).and_then(|file| {
+                let method = file.methods.get(m)?;
+                Some((file.name.clone(), method.class.clone(), method.name.clone(), method.signature.clone()))
+            });
+            Ok((value, s.analysis.sha256.clone(), class, place))
         })?;
+        if let Some((dex, class, name, signature)) = place {
+            let root = self.store.sample_dir(&sha256).join("apktool");
+            value["smali"] = outputs::smali(&root, &dex, &class, &name, &signature)
+                .map_or(Value::Null, |(path, line)| json!({ "path": path, "line": line }));
+        }
         if let Some(class) = class {
             // Classes internas ficam no arquivo da classe de fora.
             let outer = class.split('$').next().unwrap_or(&class).replace('.', "/");
@@ -525,6 +542,35 @@ impl Engine {
                 }
             }
         })
+    }
+
+    /// Troca um texto dentro do executável. O novo precisa caber no espaço do antigo.
+    fn replace_text(&self, index: usize, new: &str) -> Result<Value> {
+        let area = "Trocar texto";
+        let (offset, room, wide) = self.with(|s| {
+            let text = s.analysis.strings.get(index).ok_or_else(|| AppError::new(area, "Texto não encontrado"))?;
+            let (offset, room) = s.view().text_range(text).ok_or_else(|| {
+                AppError::new(area, "Este texto está dentro de um pacote compactado")
+                    .hint("Em APK, extraia com o Apktool, edite o Smali ou o strings.xml e remonte.")
+            })?;
+            Ok((offset, room, text.source == "UTF-16"))
+        })?;
+        let mut bytes: Vec<u8> = if wide {
+            if new.chars().any(|c| u32::from(c) > 0xffff) {
+                return Err(AppError::new(area, "Este texto não aceita emojis"));
+            }
+            new.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        } else {
+            new.as_bytes().to_vec()
+        };
+        if bytes.len() > room {
+            let unit = if wide { 2 } else { 1 };
+            return Err(AppError::new(area, format!("O novo texto precisa ter no máximo {} letras", room / unit))
+                .hint("Num executável os textos ficam colados uns nos outros: passar do tamanho estragaria o seguinte. Letras com acento podem contar por duas."));
+        }
+        // O zero encerra o texto em C e C++; o resto do espaço fica vazio.
+        bytes.resize(room, 0);
+        self.write_patch(offset, &bytes)
     }
 
     /// Com `len` 0, desfaz todas.
@@ -768,6 +814,58 @@ impl Engine {
         reply(outputs::grep(&self.output(tool)?, tool, &needle, 500, Duration::from_secs(20)))
     }
 
+    /// Só a saída do Apktool pode ser editada: é a única que volta a virar um APK.
+    fn save_file(&self, relative: &str, text: Option<&str>) -> Result<Value> {
+        let root = self.output("apktool")?;
+        let backup = root.with_file_name("apktool-original");
+        match text {
+            Some(text) => outputs::write(&root, &backup, relative, text)?,
+            None => outputs::undo(&root, &backup, relative)?,
+        }
+        Ok(Value::Null)
+    }
+
+    fn edits(&self, sha256: &str) -> Vec<String> {
+        outputs::files(&self.store.sample_dir(sha256).join("apktool-original"))
+    }
+
+    /// Estado do APK remontado: vazio, "pronto" ou "velho" (algo foi editado depois dele).
+    fn rebuilt(&self, sha256: &str) -> &'static str {
+        let dir = self.store.sample_dir(sha256);
+        let Ok(built) = fs::metadata(dir.join("remontado.apk")).and_then(|m| m.modified()) else {
+            return "";
+        };
+        match outputs::newest(&dir.join("apktool"), &self.edits(sha256)) {
+            Some(edited) if edited > built => "velho",
+            _ => "pronto",
+        }
+    }
+
+    fn export_rebuilt(&self, path: &Path) -> Result<Value> {
+        let area = "Salvar APK";
+        self.with(|s| {
+            let built = self.store.sample_dir(&s.analysis.sha256).join("remontado.apk");
+            if !built.is_file() {
+                return Err(AppError::new(area, "O APK ainda não foi remontado"));
+            }
+            let original = fs::canonicalize(&s.analysis.path).ok();
+            if original.is_some() && original == fs::canonicalize(path).ok() {
+                return Err(AppError::new(area, "Escolha outro nome: o app nunca grava por cima do original"));
+            }
+            fs::copy(built, path).map_err(|e| AppError::new(area, "Não foi possível gravar o APK").detail(e))?;
+            Ok(json!(path.display().to_string()))
+        })
+    }
+
+    /// Texto pronto para colar em uma IA: a função indicada ou, sem ela, o resumo da análise.
+    fn prompt(&self, id: &str, deep: bool) -> Result<Value> {
+        if id.is_empty() {
+            return self.with(|s| Ok(json!(prompt::summary(&s.view(), &s.yara))));
+        }
+        let function = self.function(id)?;
+        self.with(|s| Ok(json!(prompt::function(&s.view(), &s.pseudo, &function, deep))))
+    }
+
     fn report(&self, format: &str, path: &str) -> Result<Value> {
         let text = self.with(|s| {
             Ok(match format {
@@ -848,15 +946,23 @@ impl Engine {
             }
             "remontar" => {
                 let result = dir.join("remontado.apk");
-                let command = set.apktool_build(&settings, &output, &result)?;
+                let unsigned = dir.join("remontado-sem-assinatura.apk");
+                let command = set.apktool_build(&settings, &output, &unsigned)?;
+                let key = self.store.dir.join("chave-de-teste.key");
+                let _ = fs::remove_file(&result);
+                let _ = fs::remove_file(&unsigned);
                 start.label = format!("Remontar {}", start.sample_name);
                 self.jobs.start(start, command, move |outcome, log| {
                     done(finished("Apktool", outcome, log).and_then(|ok| {
-                        if ok && result.is_file() {
-                            Ok("APK remontado. Assine antes de instalar: o Android recusa APK sem assinatura.".into())
-                        } else {
-                            Err(failure("Apktool", "O Apktool não conseguiu remontar o APK", log))
+                        if !ok || !unsigned.is_file() {
+                            return Err(failure("Apktool", "O Apktool não conseguiu remontar o APK", log).hint(
+                                "Se você editou um Smali, o erro costuma trazer o arquivo e a linha, como Main.smali[42,4].",
+                            ));
                         }
+                        let signed = android::sign::key(&key)
+                            .and_then(|key| android::sign::sign(&unsigned, &result, &key));
+                        let _ = fs::remove_file(&unsigned);
+                        signed.map(|()| "APK remontado e assinado com a chave de teste. Já pode salvar e instalar.".into())
                     }))
                 })
             }
@@ -867,6 +973,11 @@ impl Engine {
                     _ => set.ilspy(&path, &output),
                 }?;
                 store::remove_dir(&output)?;
+                if tool == "apktool" {
+                    // Extrair de novo recomeça do zero; a interface avisa antes se havia edições.
+                    store::remove_dir(&dir.join("apktool-original"))?;
+                    let _ = fs::remove_file(dir.join("remontado.apk"));
+                }
                 fs::create_dir_all(&output)
                     .map_err(|e| AppError::new(info.name, "Não foi possível criar a pasta de saída").detail(e))?;
                 let area = info.name;

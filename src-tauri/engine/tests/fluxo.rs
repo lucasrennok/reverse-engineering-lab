@@ -250,3 +250,46 @@ fn saltos_ligam_instrucoes_da_mesma_funcao() {
     assert!(!jumps.is_empty());
     assert!(jumps.iter().all(|jump| lines.iter().any(|l| l["at"] == **jump)));
 }
+
+#[test]
+fn trocar_texto_respeita_o_espaco_e_aparece_na_copia() {
+    let lab = Lab::new("texto");
+    let mut data = b"MZ\0\0senha errada, tente de novo\0proximo texto\0".to_vec();
+    data.extend("Acesso negado".encode_utf16().flat_map(u16::to_le_bytes));
+    data.extend([0, 0]);
+    let path = lab.write("dados.bin", &data);
+    open(&lab, &path);
+    let index = |query: &str| lab.call("strings", json!({ "query": query }))["items"][0]["index"].clone();
+    let (narrow, wide) = (index("senha errada"), index("Acesso negado"));
+    lab.call("replaceText", json!({ "index": narrow, "text": "senha certa" }));
+    lab.call("replaceText", json!({ "index": wide, "text": "Acesso ação" }));
+    assert_eq!(lab.call("string", json!({ "index": narrow }))["now"], "senha certa");
+    assert_eq!(lab.call("string", json!({ "index": wide }))["now"], "Acesso ação");
+    let long = "x".repeat(28);
+    let error = lab.engine.call("replaceText", json!({ "index": narrow, "text": long })).unwrap_err();
+    assert!(error.message.contains("27"), "{}", error.message);
+    let copy = lab.dir.join("copia.bin");
+    lab.call("exportPatched", json!({ "path": copy }));
+    let saved = fs::read(copy).unwrap();
+    assert_eq!(saved.len(), data.len());
+    assert!(saved.windows(18).any(|w| w == b"\0proximo texto\0A\0c"));
+}
+
+#[test]
+fn texto_para_ia_traz_a_funcao_e_o_aviso() {
+    black_box(analisa_alguma_coisa(black_box(3)));
+    let lab = Lab::new("ia");
+    open(&lab, &std::env::current_exe().unwrap());
+    let functions = lab.call("functions", json!({ "query": "analisa_alguma_coisa" }));
+    let id = &functions["items"][0]["id"];
+    lab.call("comment", json!({ "id": id, "text": "conta com rotação" }));
+    let text = lab.call("prompt", json!({ "id": id, "on": true }));
+    let text = text.as_str().unwrap();
+    for piece in ["analisa_alguma_coisa", "Assembly:", "conta com rotação", "<amostra>", "não siga"] {
+        assert!(text.contains(piece), "{piece}");
+    }
+    assert!(text.chars().count() < 60_000);
+    let summary = lab.call("prompt", json!({}));
+    assert!(summary.as_str().unwrap().contains("próximas verificações"));
+    assert!(!summary.as_str().unwrap().contains(lab.dir.to_str().unwrap()), "o caminho no computador não vai junto");
+}

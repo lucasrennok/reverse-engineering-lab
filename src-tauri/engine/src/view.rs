@@ -314,8 +314,33 @@ impl View<'_> {
         Some(json!({
             "index": index, "value": text.value, "category": text.category, "source": text.source,
             "offset": text.offset, "address": text.key.filter(|_| a.native.is_some()).map(key),
+            "now": self.edited_text(text),
             "users": text.key.map_or(Vec::new(), |k| self.users(k, a.string_span(text))),
         }))
+    }
+
+    /// Bytes que o texto ocupa no arquivo.
+    pub fn text_range(&self, text: &Text) -> Option<(u64, usize)> {
+        let len = match text.source.as_str() {
+            "ASCII" => text.value.len(),
+            "UTF-16" => text.value.chars().count() * 2,
+            _ => return None,
+        };
+        Some((text.offset?, len))
+    }
+
+    /// Como o texto ficou depois das alterações da pessoa, se houver alguma nele.
+    fn edited_text(&self, text: &Text) -> Option<String> {
+        let (offset, len) = self.text_range(text)?;
+        self.project.patches.range(offset..offset + len as u64).next()?;
+        let bytes = self.patched(offset, len);
+        let plain: Vec<u8> = if text.source == "UTF-16" { bytes.into_iter().step_by(2).collect() } else { bytes };
+        let end = plain.iter().position(|&b| b == 0).unwrap_or(plain.len());
+        Some(if text.source == "UTF-16" {
+            plain[..end].iter().map(|&b| char::from(b)).collect()
+        } else {
+            String::from_utf8_lossy(&plain[..end]).into_owned()
+        })
     }
 
     pub fn imports(&self) -> Value {

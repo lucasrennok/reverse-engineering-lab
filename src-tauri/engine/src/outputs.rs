@@ -72,7 +72,10 @@ pub fn files(root: &Path) -> Vec<String> {
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
+            // O Apktool deixa aqui os restos da última montagem; não são código do app.
+            let leftovers = dir == root && path.file_name().is_some_and(|n| n == "build" || n == "dist");
             match entry.file_type() {
+                Ok(kind) if kind.is_dir() && leftovers && root.join("apktool.yml").is_file() => {}
                 Ok(kind) if kind.is_dir() => pending.push(path),
                 Ok(kind) if kind.is_file() && out.len() < MAX_FILES => {
                     if let Ok(relative) = path.strip_prefix(root) {
@@ -159,9 +162,85 @@ pub fn grep(root: &Path, tool: &str, needle: &str, limit: usize, budget: Duratio
     out
 }
 
+/// Onde o Apktool colocou um método: arquivo e linha.
+pub fn smali(root: &Path, dex: &str, class: &str, method: &str, signature: &str) -> Option<(String, usize)> {
+    let folder = dex.strip_suffix(".dex")?.replacen("classes", "smali_classes", 1);
+    let folder = if folder == "smali_classes" { "smali" } else { &folder };
+    let relative = format!("{folder}/{}.smali", class.strip_prefix('L')?.strip_suffix(';')?);
+    let (code, _) = text(&inside(root, &relative).ok()?).ok()?;
+    let ending = format!(" {method}{signature}");
+    let line = code.lines().position(|l| l.starts_with(".method") && l.trim_end().ends_with(&ending));
+    Some((relative, line.map_or(1, |at| at + 1)))
+}
+
+// ---- Edição ------------------------------------------------------------
+
+/// Guarda o original na primeira edição, para poder desfazer.
+pub fn write(root: &Path, backup: &Path, relative: &str, content: &str) -> Result<()> {
+    let area = "Editar arquivo";
+    let fail = |error: std::io::Error| AppError::new(area, "Não foi possível salvar o arquivo").detail(error);
+    let path = inside(root, relative)?;
+    let (_, truncated) = text(&path)?;
+    if truncated {
+        return Err(AppError::new(area, "Arquivo grande demais para editar aqui")
+            .hint("Use Abrir pasta e edite em outro programa. Remontar usa o que estiver na pasta."));
+    }
+    let saved = backup.join(relative);
+    if !saved.is_file() {
+        fs::create_dir_all(saved.parent().unwrap_or(backup)).and_then(|()| fs::copy(&path, &saved)).map_err(fail)?;
+    }
+    // O editor trabalha só com \n; o arquivo continua com o fim de linha que já tinha.
+    let content = content.replace("\r\n", "\n");
+    let original = fs::read(&saved).map_err(fail)?;
+    let windows = memchr::memmem::find(&original, b"\r\n").is_some();
+    let content = if windows { content.replace('\n', "\r\n") } else { content };
+    if original == content.as_bytes() {
+        return undo(root, backup, relative);
+    }
+    fs::write(path, content).map_err(fail)
+}
+
+pub fn undo(root: &Path, backup: &Path, relative: &str) -> Result<()> {
+    let fail = |error: std::io::Error| AppError::new("Editar arquivo", "Não foi possível desfazer").detail(error);
+    let path = inside(root, relative)?;
+    let saved = inside(backup, relative)?;
+    fs::copy(&saved, path).map_err(fail)?;
+    fs::remove_file(saved).map_err(fail)
+}
+
+/// O arquivo mais novo da pasta, para saber se o APK remontado já ficou velho.
+pub fn newest(root: &Path, paths: &[String]) -> Option<std::time::SystemTime> {
+    paths.iter().filter_map(|p| fs::metadata(root.join(p)).ok()?.modified().ok()).max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edita_desfaz_e_acha_o_metodo_no_smali() {
+        let base = std::env::temp_dir().join(format!("sentinel-edicao-{}", std::process::id()));
+        let (root, backup) = (base.join("saida"), base.join("original"));
+        fs::create_dir_all(root.join("smali_classes2/a/b")).unwrap();
+        let file = "smali_classes2/a/b/C.smali";
+        let original = ".class La/b/C;\r\n.method public run(I)V\r\n.end method\r\n";
+        fs::write(root.join(file), original).unwrap();
+        assert_eq!(smali(&root, "classes2.dex", "La/b/C;", "run", "(I)V"), Some((file.into(), 2)));
+
+        write(&root, &backup, file, &original.replace("\r\n", "\n").replace("public", "private")).unwrap();
+        write(&root, &backup, file, ".class La/b/C;\n# segunda\n").unwrap();
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), ".class La/b/C;\r\n# segunda\r\n");
+        assert_eq!(files(&backup), [file]);
+        undo(&root, &backup, file).unwrap();
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), original);
+        assert!(files(&backup).is_empty());
+        assert!(write(&root, &backup, "../fora.txt", "x").is_err());
+        // Voltar à mão ao texto original também conta como desfazer.
+        write(&root, &backup, file, "x").unwrap();
+        write(&root, &backup, file, original).unwrap();
+        assert!(files(&backup).is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn pseudocodigo_usa_os_nomes_do_app() {

@@ -2,6 +2,7 @@
 
 pub mod axml;
 pub mod dex;
+pub mod sign;
 
 use crate::bytes::{find, hex, u32_at, u64_at};
 use crate::error::{AppError, Result};

@@ -10,10 +10,12 @@ import {
   CircleCheck,
   FileText,
   FolderOpen,
+  GitCompareArrows,
   House,
   ListChecks,
   Package,
   Plug,
+  ScrollText,
   Search as SearchIcon,
   Settings,
   TextQuote,
@@ -31,11 +33,13 @@ import { FileMap } from './ui/FileMap';
 import { Search } from './ui/Search';
 import { Bytes } from './pages/Bytes';
 import { Code } from './pages/Code';
+import { Compare } from './pages/Compare';
 import { Errors } from './pages/Errors';
 import { Home } from './pages/Home';
 import { Imports } from './pages/Imports';
 import { PackagePage } from './pages/Package';
 import { Report } from './pages/Report';
+import { Rules } from './pages/Rules';
 import { SettingsPage } from './pages/Settings';
 import { Summary } from './pages/Summary';
 import { Tasks } from './pages/Tasks';
@@ -50,6 +54,7 @@ const SAMPLE_NAV: Entry[] = [
   { page: 'importacoes', name: 'Importações', icon: Plug, badge: (s) => s.counts.imports },
   { page: 'pacote', name: 'Pacote', icon: Package, badge: (s) => s.counts.entries },
   { page: 'bytes', name: 'Bytes', icon: Binary },
+  { page: 'comparar', name: 'Comparar', icon: GitCompareArrows },
   { page: 'relatorio', name: 'Relatório', icon: FileText },
 ];
 
@@ -177,6 +182,10 @@ export default function App() {
         )}
         <span className="spacer" />
         {item(
+          { page: 'regras', name: 'Regras', icon: ScrollText },
+          app.snippets.length > 0 && <small className="badge busy">{app.snippets.length}</small>,
+        )}
+        {item(
           { page: 'tarefas', name: 'Tarefas', icon: ListChecks },
           active > 0 && <small className="badge busy">{active}</small>,
         )}
@@ -251,6 +260,8 @@ export default function App() {
             {page === 'bytes' && <Bytes />}
             {page === 'pacote' && <PackagePage />}
             {page === 'relatorio' && <Report />}
+            {page === 'comparar' && <Compare />}
+            {page === 'regras' && <Rules />}
             {page === 'tarefas' && <Tasks />}
             {page === 'erros' && <Errors />}
             {page === 'configuracoes' && <SettingsPage />}

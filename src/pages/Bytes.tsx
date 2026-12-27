@@ -1,4 +1,4 @@
-import { ArrowDown, Save, Undo2 } from 'lucide-react';
+import { ArrowDown, Save, ScrollText, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { call, pickSave } from '../api';
 import { hex, plural } from '../format';
@@ -19,7 +19,7 @@ type Chunk = {
 type Hit = { offset: number; len: number; wrapped: boolean } | null;
 
 export function Bytes() {
-  const { sample, place, setFocus, fail, notify, refresh, goAddress, ask } = useApp();
+  const { sample, place, setFocus, fail, notify, refresh, goAddress, ask, addSnippet } = useApp();
   const total = sample?.size ?? 0;
   const [cursor, setCursor] = useState(place.offset ?? 0);
   const [selection, setSelection] = useState(1);
@@ -59,7 +59,7 @@ export function Bytes() {
   useEffect(() => {
     if (place.offset === undefined) return;
     setCursor(place.offset);
-    setSelection(1);
+    setSelection(place.len ?? 1);
     showRef.current(place.offset);
   }, [place]);
   useEffect(() => {
@@ -281,6 +281,18 @@ export function Bytes() {
             Números em little-endian. Para alterar, clique em um byte e digite o novo valor em
             hexadecimal. O arquivo original nunca é modificado: use Salvar cópia alterada.
           </p>
+          <button
+            title="Usa os bytes destacados ou, se for um só, os 16 a partir do cursor"
+            onClick={() =>
+              void addSnippet({
+                kind: 'bytes',
+                offset: cursor,
+                len: selection > 1 ? selection : 16,
+              })
+            }
+          >
+            <ScrollText size={14} /> Usar em regra
+          </button>
           {changed.has(cursor) && (
             <button onClick={() => void patch('undoPatches', { offset: cursor, len: 1 })}>
               <Undo2 size={14} /> Desfazer este byte

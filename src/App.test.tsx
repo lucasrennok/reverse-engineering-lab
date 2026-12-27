@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
 import { call, pickFile } from './api';
 import { AppProvider } from './store';
-import type { Sample, Settings, Tool } from './types';
+import type { Comparison, Sample, Settings, Tool } from './types';
 
 vi.mock('./api', async (original) => ({
   ...(await original<typeof import('./api')>()),
@@ -63,6 +63,8 @@ const sample: Sample = {
   map: [{ offset: 0, entropy: 5, area: 'code', name: '.text' }],
   warnings: [],
   canPatch: true,
+  canGraph: true,
+  yara: [],
   entry: '0x401000',
   counts: { functions: 1, strings: 1, imports: 1, exports: 0, entries: 0, decompiled: 0 },
   outputs: [],
@@ -89,6 +91,7 @@ const line = {
   bytes: '7405',
   op: 'je',
   args: '0x40100b',
+  jumps: [],
   flow: 'branch',
   target: null,
   changed: false,
@@ -392,4 +395,66 @@ it('todas as páginas abrem e mostram o conteúdo', async () => {
   expect(await screen.findByTitle('Prévia do relatório')).toBeTruthy();
   await visit(/^Tarefas/);
   expect(await screen.findByText('2 arquivos recuperados')).toBeTruthy();
+});
+
+it('compara, escreve uma regra com um trecho do código e vê o gráfico', async () => {
+  const mouse = await openSample();
+  answers.snippet = { kind: 'codigo', text: '{ 74 05 }' };
+  answers.rules = [];
+  answers.checkRule = { problem: { line: 2, text: 'falta algo' }, rules: [] };
+  answers.testRule = [];
+  answers.saveRule = null;
+  await mouse.click(screen.getByRole('button', { name: /^Código/ }));
+  await mouse.click(await screen.findByRole('option', { name: /je/ }));
+  await mouse.click(screen.getByRole('button', { name: 'Usar em regra' }));
+  expect(sent('snippet')).toEqual([{ kind: 'codigo', id: '0x401000', target: '0x401004', len: 8 }]);
+  await mouse.click(screen.getByRole('button', { name: 'Gráfico' }));
+  expect(await screen.findByRole('group', { name: 'Gráfico da função' })).toBeTruthy();
+
+  await mouse.click(screen.getByRole('button', { name: /^Regras/ }));
+  await mouse.click(await screen.findByRole('button', { name: 'Criar regra com eles' }));
+  const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Texto da regra',
+  });
+  expect(editor.value).toContain('$codigo1 = { 74 05 }');
+  expect(await screen.findByRole('button', { name: 'Linha 2: falta algo' })).toBeTruthy();
+  await mouse.click(screen.getByRole('button', { name: 'Salvar' }));
+  expect(sent('saveRule')).toMatchObject([{ name: 'teste', on: true }]);
+
+  const none = { here: { total: 0, items: [] }, there: { total: 0, items: [] } };
+  answers.compare = {
+    name: 'velho.exe',
+    path: 'C:\\velho.exe',
+    sha256: 'v',
+    identical: false,
+    counts: { same: 5, changed: 1, here: 0, there: 0 },
+    changed: [
+      {
+        score: 80,
+        here: { id: '0x401000', name: 'confere', size: 9 },
+        there: { id: '0x401100', name: 'confere', size: 7 },
+      },
+    ],
+    here: [],
+    there: [],
+    facts: [],
+    files: none,
+    imports: none,
+    permissions: none,
+    texts: { ...none, here: { total: 1, items: ['senha nova'] } },
+  } satisfies Comparison;
+  answers.compareFunction = {
+    here: 'confere',
+    there: 'confere',
+    rows: [{ same: false, here: line, there: null }],
+  };
+  await mouse.click(screen.getByRole('button', { name: 'Comparar' }));
+  vi.mocked(pickFile).mockResolvedValue('C:\\velho.exe');
+  await mouse.click(await screen.findByRole('button', { name: 'Outro arquivo' }));
+  expect(await screen.findByText(/80% parecida/)).toBeTruthy();
+  await waitFor(() =>
+    expect(sent('compareFunction')).toEqual([{ id: '0x401000', target: '0x401100' }]),
+  );
+  await mouse.click(screen.getByRole('button', { name: /^Textos 1/ }));
+  expect(await screen.findByText('senha nova')).toBeTruthy();
 });

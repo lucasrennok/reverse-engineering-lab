@@ -9,7 +9,19 @@ import {
   type ReactNode,
 } from 'react';
 import { call, pickFile, toError } from './api';
-import type { AppError, Event, Job, Page, Place, Recent, Sample, Settings, Tool } from './types';
+import type {
+  AppError,
+  Comparison,
+  Event,
+  Job,
+  Page,
+  Place,
+  Recent,
+  Sample,
+  Settings,
+  Tool,
+} from './types';
+import type { Snippet } from './yara';
 
 export type Toast = {
   id: number;
@@ -62,6 +74,12 @@ type App = {
   /** Muda quando nomes, comentários, alterações ou código recuperado mudam. */
   revision: number;
   changed: () => void;
+  comparison: Comparison | null;
+  setComparison: (comparison: Comparison | null) => void;
+  /** Pedaços da análise separados para virar regra YARA. */
+  snippets: Snippet[];
+  setSnippets: (snippets: Snippet[]) => void;
+  addSnippet: (args: object) => Promise<void>;
   focus: number | null;
   setFocus: (offset: number | null) => void;
   toasts: Toast[];
@@ -112,6 +130,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
   const [opening, setOpening] = useState('');
   const [revision, setRevision] = useState(0);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [focus, setFocus] = useState<number | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -199,6 +219,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const next = await call<Sample>(command, args);
         setSample(next);
+        setComparison(null);
         setFocus(null);
         setRevision((value) => value + 1);
         // O histórico de navegação é da amostra: endereços da anterior não valem na nova.
@@ -223,6 +244,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const closeSample = useCallback(async () => {
     await call('close').catch(fail);
     setSample(null);
+    setComparison(null);
     setHistory({ list: [{ page: 'inicio' }], at: 0 });
     await reloadRecents();
   }, [fail, reloadRecents]);
@@ -304,6 +326,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [jobs, sample?.sha256],
   );
 
+  const addSnippet = useCallback(
+    async (args: object) => {
+      try {
+        const snippet = await call<Snippet>('snippet', args);
+        setSnippets((list) =>
+          list.some((item) => item.text === snippet.text) ? list : [...list, snippet],
+        );
+        notify('Trecho separado. Ele está esperando na página Regras.');
+      } catch (problem) {
+        fail(problem);
+      }
+    },
+    [fail, notify],
+  );
+
   const ask = useCallback((next: Question) => {
     setQuestion(next);
     return new Promise<boolean>((resolve) => {
@@ -383,6 +420,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       closeSample,
       revision,
       changed,
+      comparison,
+      setComparison,
+      snippets,
+      setSnippets,
+      addSnippet,
       focus,
       setFocus,
       toasts,
@@ -424,6 +466,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       closeSample,
       revision,
       changed,
+      comparison,
+      snippets,
+      addSnippet,
       focus,
       toasts,
       notify,
@@ -478,4 +523,5 @@ export const SAMPLE_PAGES: Page[] = [
   'bytes',
   'pacote',
   'relatorio',
+  'comparar',
 ];

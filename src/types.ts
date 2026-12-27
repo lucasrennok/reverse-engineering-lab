@@ -7,6 +7,8 @@ export type Page =
   | 'bytes'
   | 'pacote'
   | 'relatorio'
+  | 'comparar'
+  | 'regras'
   | 'tarefas'
   | 'erros'
   | 'configuracoes';
@@ -25,6 +27,10 @@ export type Place = {
   line?: number;
   find?: string;
   category?: string;
+  /** Filtro inicial da página Textos. */
+  query?: string;
+  /** Quantos bytes destacar. */
+  len?: number;
   entry?: string;
 };
 
@@ -103,6 +109,9 @@ export type Sample = {
     entries: number;
     decompiled: number;
   };
+  yara: RuleMatch[];
+  /** Falso quando a arquitetura não informa os destinos dos saltos. */
+  canGraph: boolean;
   /** Ferramentas com pasta de saída pronta. */
   outputs: string[];
   /** Ferramentas que servem para este tipo de arquivo. */
@@ -179,6 +188,8 @@ export type Line = {
   bytes: string;
   op: string;
   args: string;
+  /** Para onde a instrução pode desviar, dentro da função. */
+  jumps: string[];
   flow: '' | 'call' | 'jump' | 'branch' | 'ret';
   target: Target | null;
   changed: boolean;
@@ -240,4 +251,38 @@ export type SearchHit = {
   title: string;
   detail: string;
   go: Place | { address: string };
+};
+
+export type RuleMatch = {
+  file: string;
+  rule: string;
+  tags: string[];
+  meta: [string, string][];
+  /** Vazio para o arquivo em si; nome do item quando é de dentro do pacote. */
+  place: string;
+  hits: { name: string; offset: number; len: number; preview: string }[];
+};
+export type RuleFile = {
+  name: string;
+  problem: { line: number; text: string } | null;
+  rules: string[];
+};
+
+export type FunctionSide = { id: string; name: string; size: number };
+type Listed = { total: number; items: string[] };
+export type Sides = { here: Listed; there: Listed; changed?: Listed };
+export type Comparison = {
+  name: string;
+  path: string;
+  sha256: string;
+  identical: boolean;
+  counts: { same: number; changed: number; here: number; there: number };
+  changed: { score: number; here: FunctionSide; there: FunctionSide }[];
+  here: FunctionSide[];
+  there: FunctionSide[];
+  facts: { label: string; here: string; there: string }[];
+  files: Sides;
+  texts: Sides;
+  imports: Sides;
+  permissions: Sides;
 };

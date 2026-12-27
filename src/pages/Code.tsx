@@ -8,6 +8,8 @@ import {
   PencilLine,
   Play,
   RefreshCw,
+  ScrollText,
+  Workflow,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { call } from '../api';
@@ -16,6 +18,7 @@ import { useApp, useLoad } from '../store';
 import type { FunctionDetail, FunctionItem, Line, Place, Target } from '../types';
 import { CodeText } from '../ui/CodeText';
 import { Editable, Empty, Spinner, Users } from '../ui/common';
+import { Graph } from '../ui/Graph';
 import { VirtualList } from '../ui/VirtualList';
 import { Folder } from './Folder';
 
@@ -181,7 +184,7 @@ function Functions({ place }: { place: Place }) {
   );
 }
 
-type Mode = 'asm' | 'code' | 'both';
+type Mode = 'asm' | 'code' | 'both' | 'graph';
 /** Fica fora do componente para valer ao trocar de função. */
 let lastMode: Mode = 'both';
 
@@ -268,6 +271,7 @@ function FunctionView({ id, place }: { id: string; place: Place }) {
   const ghidra = tools.find((tool) => tool.id === 'ghidra');
   const job = runningJob('ghidra');
   const find = place.id === id ? place.find : undefined;
+  const graph = mode === 'graph' && !!sample?.canGraph && data.lines.length > 0;
   const showAsm = mode !== 'code' || (!data.pseudo && isDex);
   // Lado a lado só quando há o que comparar; metade da tela vazia não ajuda.
   const showCode = mode === 'code' ? data.pseudo || !isDex : mode === 'both' && data.pseudo;
@@ -306,6 +310,15 @@ function FunctionView({ id, place }: { id: string; place: Place }) {
             </button>
           )}
           <div className="segmented" role="group" aria-label="Visualização">
+            {sample?.canGraph && (
+              <button
+                aria-pressed={mode === 'graph'}
+                title="Fluxograma da função"
+                onClick={() => setMode('graph')}
+              >
+                <Workflow size={15} /> Gráfico
+              </button>
+            )}
             <button aria-pressed={mode === 'asm'} onClick={() => setMode('asm')}>
               {isDex ? 'Bytecode' : 'Assembly'}
             </button>
@@ -322,7 +335,10 @@ function FunctionView({ id, place }: { id: string; place: Place }) {
           </div>
         </div>
 
-        <div className={`panes ${showAsm && showCode ? 'two' : ''}`}>
+        {graph && (
+          <Graph lines={data.lines} selected={selected} onSelect={setSelected} follow={follow} />
+        )}
+        <div hidden={graph} className={`panes ${showAsm && showCode ? 'two' : ''}`}>
           {showAsm && (
             <div className="pane">
               {data.lines.length ? (
@@ -385,7 +401,7 @@ function FunctionView({ id, place }: { id: string; place: Place }) {
         {data.truncated && (
           <p className="muted small pad">Função muito longa: só o começo é mostrado.</p>
         )}
-        {line && <Actions line={line} edit={edit} comment={() => setCommenting(true)} />}
+        {line && <Actions owner={id} line={line} edit={edit} comment={() => setCommenting(true)} />}
       </section>
 
       <aside className="side right">
@@ -512,15 +528,17 @@ function Instruction({ line, follow }: { line: Line; follow: (target: Target) =>
 }
 
 function Actions({
+  owner,
   line,
   edit,
   comment,
 }: {
+  owner: string;
   line: Line;
   edit: (command: string, args: object) => Promise<void>;
   comment: () => void;
 }) {
-  const { sample, go, refresh } = useApp();
+  const { sample, go, refresh, addSnippet } = useApp();
   const patch = (command: string, args: object) => void edit(command, args).then(refresh);
   return (
     <div className="toolbar actions-bar">
@@ -528,6 +546,12 @@ function Actions({
       <span className="spacer" />
       <button onClick={comment}>
         <MessageSquare size={14} /> Comentar
+      </button>
+      <button
+        title="Usa 8 instruções a partir desta, com ?? nos endereços"
+        onClick={() => void addSnippet({ kind: 'codigo', id: owner, target: line.at, len: 8 })}
+      >
+        <ScrollText size={14} /> Usar em regra
       </button>
       {sample?.canPatch && (
         <>

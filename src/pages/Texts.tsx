@@ -1,4 +1,4 @@
-import { Binary, TextQuote } from 'lucide-react';
+import { Binary, ScrollText, TextQuote } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { count } from '../format';
 import { useApp, useLoad } from '../store';
@@ -25,8 +25,8 @@ const LABEL = new Map(CATEGORIES);
 type Result = { total: number; counts: Record<string, number>; items: TextItem[] };
 
 export function Texts() {
-  const { place, go, setFocus } = useApp();
-  const [query, setQuery] = useState('');
+  const { place, go, setFocus, addSnippet } = useApp();
+  const [query, setQuery] = useState(place.query ?? '');
   const [used, setUsed] = useState(false);
   const [category, setCategory] = useState(place.category ?? '');
   const { data, loading } = useLoad<Result>('strings', { query, category, used }, query ? 150 : 0);
@@ -38,6 +38,9 @@ export function Texts() {
   useEffect(() => {
     if (place.category !== undefined) setCategory(place.category);
   }, [place.category]);
+  useEffect(() => {
+    if (place.query !== undefined) setQuery(place.query);
+  }, [place.query]);
   useEffect(() => {
     setFocus(detail?.offset ?? null);
     return () => setFocus(null);
@@ -133,6 +136,9 @@ export function Texts() {
                   </>
                 )}
               </dl>
+              <button onClick={() => void addSnippet({ kind: 'texto', index: detail.index })}>
+                <ScrollText size={14} /> Usar em regra
+              </button>
               {detail.offset !== null && (
                 <button onClick={() => go({ page: 'bytes', offset: detail.offset! })}>
                   <Binary size={14} /> Ver em bytes

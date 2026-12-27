@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { bytes, count } from '../format';
 import { useApp } from '../store';
 import type { Area, Evidence, Fact, Finding, Level } from '../types';
+import { Match } from './Rules';
 import { CopyButton, Spinner } from '../ui/common';
 
 const LEVELS: Record<Level, string> = { alto: 'Alto', atencao: 'Atenção', info: 'Informação' };
@@ -151,6 +152,15 @@ export function Summary() {
               </button>
             )}
           </div>
+
+          {sample.yara.length > 0 && (
+            <>
+              <h2>Suas regras YARA que bateram</h2>
+              {sample.yara.map((match, index) => (
+                <Match key={index} match={match} />
+              ))}
+            </>
+          )}
 
           <h2>
             Sinais encontrados{' '}

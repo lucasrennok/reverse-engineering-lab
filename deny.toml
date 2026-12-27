@@ -23,6 +23,10 @@ allow = [
   "BSL-1.0",
 ]
 
+# Os pacotes do próprio projeto não são publicados no crates.io; a regra vale para as dependências.
+[licenses.private]
+ignore = true
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

@@ -2,53 +2,55 @@
 
 ## Resultado executivo
 
-O projeto nesta pasta é um MVP de engenharia reversa, ainda não a plataforma completa descrita no escopo. Os adaptadores Ghidra Headless, JADX e Apktool foram conectados ao app, mas dependem das ferramentas instaladas e não foram validados end-to-end neste computador. O relatório de cobertura mede somente o código existente e testado; não mede recursos ainda não implementados.
+O Sentinel Lab continua sendo um MVP, mas agora usa uma amostra ativa compartilhada por todas as telas, preserva dados locais da sessão, permite configurar os caminhos de Java/Ghidra/JADX/Apktool na UI, mostra logs e erros completos, e oferece exportação JSON. A interface foi ampliada para melhorar a legibilidade. Isso não completa a plataforma de engenharia reversa pedida: sandbox dinâmico, PCAP, patch/rebuild/assinatura, persistência SQLite e tray/autostart do Windows seguem pendentes.
 
 ## Testes frontend
 
-Última execução: 29 testes Vitest passaram. Cobertura medida com V8:
+Última execução: 35 testes Vitest passaram. Cobertura V8:
 
 | Métrica    | Resultado | Meta configurada |
 | ---------- | --------: | ---------------: |
-| Statements |    95,83% |              90% |
-| Branches   |    90,56% |              90% |
-| Functions  |      100% |              90% |
-| Lines      |    96,42% |              90% |
+| Statements |    92,54% |              90% |
+| Branches   |    91,32% |              90% |
+| Functions  |    96,38% |              90% |
+| Lines      |    94,09% |              90% |
 
-Os testes exercitam navegação, chamadas simuladas das pontes Ghidra/JADX/Apktool, seletor nativo, exportação JSON e limites. As ferramentas reais não foram exercitadas porque não estão instaladas. Não há cobertura de análise dinâmica, patching, rebuild ou assinatura.
+Os testes exercitam a seleção e persistência de amostra, navegação, reaproveitamento de caminho em Ghidra/JADX/Apktool, erros, relatórios, configurações, tema, notificações, logs e limpeza de dados do app.
 
 ## Build e qualidade
 
-- `npm run build`: passou (bundle JavaScript 176,54 kB; gzip 54,82 kB).
+- `npm run build`: passou (bundle JavaScript 181,06 kB; gzip 57,22 kB).
+- `npm test`: 35 passaram.
+- `npm run test:coverage`: passou com as quatro métricas acima de 90%.
 - `npm run lint`: passou.
 - `npm run format:check`: passou.
-- `npm audit --audit-level=high`: zero vulnerabilidades reportadas no conjunto npm.
-- `cargo fmt --all -- --check`: passou no Docker oficial `rust:1-bookworm`.
-- `cargo test --locked`: 13 testes passaram no Docker com dependências GTK/WebKit do Tauri.
+- `cargo fmt --all -- --check`: passou.
+- `cargo test --locked`: 13 testes Rust passaram.
 - `cargo clippy --locked --all-targets --all-features -- -D warnings`: passou.
-- Não foi executado DAST, cargo-mutants, chaos testing, benchmark ou profiling.
+- Smoke test real do Ghidra 12.2 Headless + JDK 25 no `C:\Windows\System32\where.exe`: processo terminou com código 0 e exportou 103.859 bytes de pseudocódigo.
+- Smoke test real do wrapper Apktool 3.0.3 com o JDK instalado: `apktool.bat --version` terminou com código 0.
+- O JAR da instalação JADX-GUI foi identificado como CLI 1.5.7 anteriormente; nenhum APK de usuário foi fornecido para descompilação end-to-end.
+- Não foi concluída análise end-to-end do APK de usuário. Uma tentativa de analisar um executável Rust de 13,7 MiB pelo Ghidra foi interrompida por duração excessiva; foram reduzidos os tempos máximos de análise e decompilação por função.
 
-## Memória e complexidade
+## Memória, tempo e limites
 
-No desktop, o seletor Tauri passa o caminho local ao comando Rust. O backend lê em blocos de 64 KiB, calcula o hash e extrai até 200 strings de no máximo 4096 bytes. Para arquivo de tamanho `n`, tempo é O(n) e memória auxiliar é limitada a aproximadamente 64 KiB de leitura + até 800 KiB de strings + estruturas fixas. Há limite de 64 MiB por amostra.
+No desktop, o analisador estático lê em blocos de 64 KiB, calcula SHA-256 e extrai até 200 strings de no máximo 4096 bytes. Para arquivo de tamanho `n`, tempo é O(n); a memória auxiliar fica limitada a aproximadamente 64 KiB de leitura mais até 800 KiB de strings e estruturas fixas. A entrada é limitada a 64 MiB.
 
-No fallback do navegador, a File API e o IPC JSON ainda materializam/codificam os bytes e têm pico de memória O(n), além de trabalho extra pela conversão a array. O fallback é para desenvolvimento; arquivos maiores devem ser analisados pela janela Tauri.
+No fallback do navegador, a File API e o IPC JSON materializam e codificam os bytes, então o pico de memória é O(n). Para análise normal de executáveis e APKs, use a janela Tauri.
 
-Não há benchmark representativo nem medição de latência/CPU ainda, portanto não há alegação de throughput. O leitor streaming não testa parser PE/ELF completo e não extrai imports ou grafo de chamadas.
+O Ghidra limita a análise automática por arquivo a 120 segundos, a descompilação de cada função a cinco segundos, a saída a 1 MiB e o processo a 11 minutos. Android limita a saída a 10.000 arquivos e 256 MiB. Ainda não há benchmark representativo, profiling ou validação com executáveis grandes.
 
-## Funcionalidades pendentes do escopo
+## Funcionalidades pendentes
 
-- Ghidra/JADX/Apktool: validar cada integração com as ferramentas instaladas e amostras autorizadas; adicionar visualização navegável de disassembly, Java e Smali.
-- Patch, rebuild e assinatura de APK modificado com diff e validação do artefato.
-- Edição/patching e comparação com original.
-- SQLite, histórico, cache por hash, backup autenticado/criptografado e restauração.
-- Ferramentas de análise de malware, YARA e indicadores.
-- Análise dinâmica isolada por VM/emulador; WSL2/Docker sozinhos não são tratados como fronteira suficiente.
-- Captura/importação de rede, PCAP e integração TShark.
-- Scanner de segurança para dependências, segredos, permissões e fraquezas dos aplicativos analisados.
-- DAST, testes de mutação, caos, benchmarks, SBOM e builds assinados.
-- Testes do núcleo Rust e end-to-end na janela Tauri/Windows/Android.
+- Rodar JADX e Apktool contra APKs de teste autorizados, comparar diretórios gerados e cobrir formatos Android reais.
+- Armazenamento SQLite, histórico consultável, cache por hash e backup criptografado.
+- Importação PCAP e captura TShark; a tela Rede atual só extrai URLs/domínios/IPs das strings da amostra ativa.
+- Regras YARA e catálogo maior de indicadores; a tela Ameaças atual tem heurísticas textuais simples e pode ter falsos positivos/negativos.
+- Execução dinâmica numa VM descartável com rede isolada, snapshots e limpeza verificável. WSL2/Docker sozinhos não são tratados como fronteira suficiente.
+- Patching, comparação binária, rebuild e assinatura de APK.
+- Abrir com o Windows, bandeja do sistema e comportamento de fechar/minimizar.
+- Testes de fuzzing, mutação, caos, profiling, benchmarks, SBOM e builds assinados.
 
 ## Ambiente
 
-Docker Desktop responde e executa container Linux. WSL2 `--status` informou versão 2 e distribuição padrão `docker-desktop`; `wsl -l -v` retornou acesso negado. No Windows foram encontrados Java 17 e GNU `objdump`; Ghidra, JADX e Apktool não estão no PATH nem nas pastas comuns. Ghidra 12.2 requer JDK 25, então o Java 17 disponível não basta para validar as integrações.
+Foi possível executar Ghidra 12.2 e Apktool 3.0.3 nesta máquina usando JDK 25. A integração de JADX foi validada em CLI como versão 1.5.7, mas ainda não foi rodada contra um APK real. O smoke test Ghidra usou um executável pequeno do Windows; o teste de um PE Rust grande demorou além do orçamento disponível e foi interrompido.

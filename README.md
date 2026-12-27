@@ -1,6 +1,6 @@
 # Sentinel Lab
 
-Workbench desktop local para triagem e engenharia reversa. Interface React + TypeScript, shell Tauri 2 e núcleo Rust. Inclui triagem básica, pseudocódigo PE/ELF via Ghidra Headless e decodificação de APK via JADX/Apktool quando essas ferramentas externas estão instaladas. Não conclui que um arquivo é malware e não executa amostras.
+Workbench desktop local para triagem e engenharia reversa. Interface React + TypeScript, shell Tauri 2 e núcleo Rust. Uma amostra ativa e seus resultados são compartilhados entre as telas e preservados localmente ao fechar o app. Inclui triagem estática básica, indicadores textuais, regras heurísticas, pseudocódigo PE/ELF via Ghidra Headless e decodificação APK via JADX/Apktool quando as ferramentas estão disponíveis. Não é um antivírus e não executa amostras.
 
 As ferramentas externas não estão embutidas. A integração Ghidra/JADX/Apktool precisa de instalação e configuração local, descritas abaixo. Reconstrução/patching, assinatura de APK e análise dinâmica continuam pendentes.
 
@@ -50,15 +50,16 @@ $env:APKTOOL_PATH = 'D:\apktool\apktool.bat'
 cargo tauri dev
 ```
 
-Quando `JADX_HOME` aponta para o instalador GUI do JADX, o app executa `jadx.cli.JadxCLI` pelo JAR incluído e usa `JAVA_HOME`/`PATH` para localizar Java. A janela GUI não precisa ser aberta.
+Quando `JADX_HOME` aponta para o instalador GUI do JADX, o app executa `jadx.cli.JadxCLI` pelo JAR incluído e usa `JAVA_HOME`/`PATH` para localizar Java. A janela GUI não precisa ser aberta. Os mesmos quatro caminhos podem ser preenchidos em **Configurações**; o app os passa diretamente às ferramentas, sem precisar iniciar o Sentinel Lab a partir de um terminal com variáveis de ambiente.
 
-A aba **Descompilação** tem ações separadas: Ghidra exporta pseudocódigo de até 100 funções para PE/ELF; JADX exporta fontes Java/recursos de APK; Apktool exporta Manifest, recursos e Smali. Os resultados APK ficam numa pasta local persistente, cujo caminho e lista de arquivos aparecem no app. As ferramentas recebem o caminho do arquivo selecionado e não enviam amostras a serviços externos. Cada processo tem limite de 11 minutos; saída Android tem limite de 10.000 arquivos/256 MiB. A entrada é limitada a 64 MiB. A reconstrução não recupera o código-fonte original e o pseudocódigo pode ser incompleto.
+A aba **Descompilação** reutiliza a amostra ativa: Ghidra exporta pseudocódigo de até 50 funções para PE/ELF; JADX exporta fontes Java/recursos de APK; Apktool exporta Manifest, recursos e Smali. A análise do Ghidra limita a fase automática a 120 segundos e cada função a cinco segundos; cada processo tem um teto de 11 minutos. Os resultados APK ficam numa pasta local persistente, cujo caminho e lista de arquivos aparecem no app. A aba **Rede** extrai URLs/domínios/IPs das strings existentes e não captura tráfego. **Ameaças** aplica algumas heurísticas textuais e informa a evidência; isso não substitui antivírus. O relatório agrega os resultados da amostra ativa e pode ser exportado em JSON. A entrada continua limitada a 64 MiB e a saída Android a 10.000 arquivos/256 MiB. A reconstrução não recupera o código-fonte original e o pseudocódigo pode ser incompleto.
 
 ## Segurança e limites
 
 - O app não envia amostras para serviços externos. A interface usa fontes locais e não carrega recursos remotos.
-- Não execute amostras desconhecidas. A análise dinâmica está desativada e o botão de sandbox é informativo; não há isolamento WSL2/VM implementado nesta versão.
-- SQLite, backup criptografado, patching/rebuild/assinatura, análise de rede e regras de detecção de malware ainda não estão implementados.
+- Não execute amostras desconhecidas. A análise dinâmica continua desativada; não há isolamento WSL2/VM implementado.
+- A amostra ativa, as saídas de ferramentas, as configurações e os logs são guardados no armazenamento local do app. **Configurações → Limpar histórico** remove a amostra guardada, os logs e as pastas de saída decodificadas; não apaga os arquivos originais.
+- SQLite, backup criptografado, patching/rebuild/assinatura, captura/importação PCAP, bandeja do Windows e inicialização com Windows ainda não estão implementados.
 - Resultados são triagem técnica, não laudo nem certificação de segurança.
 - Workflows do GitHub Actions enviam o código ao GitHub quando executados. O app local não depende deles.
 

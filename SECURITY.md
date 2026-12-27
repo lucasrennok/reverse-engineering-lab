@@ -1,18 +1,21 @@
-# Modelo de segurança
+# Segurança
 
-## Escopo atual
+## O que o app garante
 
-O app não executa artefatos nem realiza comunicação de rede por conta própria. A inspeção limita-se a hash SHA-256, strings ASCII e identificação básica de tipo. Não trate os resultados como laudo.
+- Nenhuma amostra é executada. O motor só lê bytes; Ghidra, JADX, Apktool e ILSpy fazem análise estática.
+- O arquivo original nunca é alterado. Alterações ficam na pasta de dados e saem apenas como cópia, com outro nome.
+- Nada é enviado pela internet. A política de conteúdo da janela bloqueia conexões externas.
+- Leituras da amostra têm verificação de limite, e uma falha interna vira um erro na página Erros em vez de fechar o app.
+- Itens de ZIP têm limite de tamanho ao serem extraídos, e nomes de dentro do pacote não conseguem gravar fora da pasta de dados.
+- Ferramentas têm tempo limite e são encerradas junto com seus processos filhos ao cancelar ou fechar o app.
 
-## Controles atuais
+## O que ele não garante
 
-- O comando de desktop lê em blocos de 64 KiB e limita arquivo a 64 MiB, inclusive durante leitura concorrente do arquivo.
-- CSP restringe a janela Tauri; sem permissão genérica de filesystem no shell.
-- Workflows declaram permissões mínimas, exceto publicação SARIF do CodeQL.
-- Não inclua amostras, credenciais ou relatórios sensíveis em issues/CI.
+- Ferramentas externas têm suas próprias falhas. Mantenha-as atualizadas.
+- Itens abertos de dentro de um APK e saídas das ferramentas ficam em disco e podem ser detectados pelo antivírus.
+- Para amostras suspeitas, use uma máquina virtual sem rede.
+- `npm run bridge` abre o motor em `127.0.0.1` só para desenvolvimento e aceita pedidos apenas da interface local. Não deixe rodando.
 
-## Controles necessários antes de análise dinâmica
+## Relatar uma falha
 
-VM descartável sem rede por padrão, snapshots, usuário não privilegiado, limites de CPU/RAM/tempo, diretórios de entrada/saída controlados e descarte verificável. Para arquivos APK, endurecer parser ZIP contra zip bombs e path traversal. Backups ainda não existem: implementar criptografia autenticada com chave protegida pelo SO, versionamento e teste de restauração antes de armazenar dados sensíveis.
-
-Reporte vulnerabilidades privadamente ao mantenedor. Não inclua amostras maliciosas no relatório.
+Use **Security > Report a vulnerability** no GitHub. Não anexe amostras maliciosas.

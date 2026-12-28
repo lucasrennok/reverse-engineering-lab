@@ -2,7 +2,9 @@
 
 use crate::model::*;
 use crate::native::code;
+use crate::store::Project;
 use crate::view::View;
+use serde::Serialize;
 use serde_json::{json, Value};
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,6 +13,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 const MAX_LIST: usize = 3000;
 /// Abaixo disto, duas funções são consideradas diferentes demais para serem "a mesma alterada".
 const MIN_SCORE: f32 = 0.6;
+/// A partir disto, o nome dado a uma serve para a outra.
+const SURE: f32 = 0.75;
 
 fn digest(value: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -178,7 +182,99 @@ fn sets(mine: &BTreeSet<String>, theirs: &BTreeSet<String>) -> Value {
     json!({ "here": listed(mine.difference(theirs)), "there": listed(theirs.difference(mine)) })
 }
 
-pub fn summary(mine: &View, theirs: &View) -> Value {
+/// Uma função e a correspondente na outra amostra.
+pub struct Pair {
+    here: u64,
+    there: u64,
+    /// Certeza suficiente para herdar o que a pessoa escreveu.
+    sure: bool,
+}
+
+/// Quanto do trabalho feito em uma amostra pode ir para a outra.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Carry {
+    pub names: usize,
+    pub comments: usize,
+    pub marks: usize,
+    pub notes: bool,
+    /// Ficou de fora: função sem par, parecida demais para ter certeza ou instrução que mudou.
+    pub left: usize,
+}
+
+impl Carry {
+    pub fn total(&self) -> usize {
+        self.names + self.comments + self.marks + usize::from(self.notes)
+    }
+}
+
+/// Leva nomes, comentários e marcas de uma amostra para a outra. O que já existe no destino não muda.
+pub fn carry(from: &View, to: &View, pairs: &[Pair], reverse: bool) -> (Project, Carry) {
+    let key = |id: u64| format!("0x{id:x}");
+    let mut project = to.project.clone();
+    let mut done = Carry::default();
+    let twins: HashMap<u64, u64> = pairs
+        .iter()
+        .filter(|pair| pair.sure)
+        .map(|pair| if reverse { (pair.there, pair.here) } else { (pair.here, pair.there) })
+        .collect();
+    let twin = |id: &str| parse_addr(id).and_then(|id| twins.get(&id)).map(|id| key(*id));
+
+    for (id, name) in &from.project.names {
+        match twin(id) {
+            Some(id) if project.names.contains_key(&id) => {}
+            Some(id) => {
+                project.names.insert(id, name.clone());
+                done.names += 1;
+            }
+            None => done.left += 1,
+        }
+    }
+    for id in &from.project.marks {
+        match twin(id) {
+            Some(id) => done.marks += usize::from(project.marks.insert(id)),
+            None => done.left += 1,
+        }
+    }
+    // Comentários em instruções seguem a instrução igual da outra função, que pode estar em outro lugar.
+    let mut lines: HashMap<u64, HashMap<String, String>> = HashMap::new();
+    for (id, text) in &from.project.comments {
+        let owner = parse_addr(id.split(':').next().unwrap_or(id)).and_then(|at| from.owner(at)).map(|f| f.id);
+        let place = match owner {
+            Some(owner) if key(owner) == *id => twin(id),
+            Some(owner) => twins.get(&owner).and_then(|other| {
+                lines.entry(owner).or_insert_with(|| same_lines(from, to, owner, *other)).get(id).cloned()
+            }),
+            None => None,
+        };
+        match place {
+            Some(id) if project.comments.contains_key(&id) => {}
+            Some(id) => {
+                project.comments.insert(id, text.clone());
+                done.comments += 1;
+            }
+            None => done.left += 1,
+        }
+    }
+    if project.notes.trim().is_empty() && !from.project.notes.trim().is_empty() {
+        project.notes.clone_from(&from.project.notes);
+        done.notes = true;
+    }
+    (project, done)
+}
+
+/// Chave de comentário de cada instrução → chave da mesma instrução na outra função.
+fn same_lines(from: &View, to: &View, id: u64, other: u64) -> HashMap<String, String> {
+    let Some(diff) = function(from, to, id, other) else { return HashMap::new() };
+    diff["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["same"] == true)
+        .filter_map(|row| Some((row["here"]["note"].as_str()?.into(), row["there"]["note"].as_str()?.into())))
+        .collect()
+}
+
+pub fn summary(mine: &View, theirs: &View) -> (Value, Vec<Pair>) {
     let (a, b) = (mine.analysis, theirs.analysis);
     let (pa, pb) = (prints(a), prints(b));
     let pairs = pair(a, b, &pa, &pb);
@@ -188,16 +284,22 @@ pub fn summary(mine: &View, theirs: &View) -> Value {
         json!({ "id": format!("0x{:x}", f.id), "name": name, "size": f.size })
     };
     let mut taken = vec![false; pb.len()];
+    let mut twins = Vec::new();
     let (mut same, mut changed, mut here, mut there) = (0, Vec::new(), Vec::new(), Vec::new());
     for (i, other) in pairs.iter().enumerate() {
         let function = &a.functions[i];
         match other {
             Some(j) => {
                 taken[*j] = true;
-                if pa[i].whole == pb[*j].whole {
+                let twin = &b.functions[*j];
+                let equal = pa[i].whole == pb[*j].whole;
+                let score = if equal { 1.0 } else { score(&pa[i], &pb[*j]) };
+                let same_name = function.name == twin.name && (a.native.is_none() || named(function));
+                twins.push(Pair { here: function.id, there: twin.id, sure: same_name || score >= SURE });
+                if equal {
                     same += 1;
                 } else {
-                    changed.push((score(&pa[i], &pb[*j]), side(mine, function), side(theirs, &b.functions[*j])));
+                    changed.push((score, side(mine, function), side(theirs, &b.functions[*j])));
                 }
             }
             None if !function.thunk => here.push(side(mine, function)),
@@ -261,12 +363,13 @@ pub fn summary(mine: &View, theirs: &View) -> Value {
         .map(|(label, x, y)| json!({ "label": label, "here": x, "there": y }))
         .collect();
 
-    json!({
+    let value = json!({
         "name": b.name, "path": b.path.display().to_string(), "sha256": b.sha256, "identical": a.sha256 == b.sha256,
         "counts": counts, "changed": changed, "here": here, "there": there, "facts": facts, "files": files,
         "texts": sets(&texts(a), &texts(b)), "imports": sets(&imports(a), &imports(b)),
         "permissions": sets(&permissions(a), &permissions(b)),
-    })
+    });
+    (value, twins)
 }
 
 /// Instruções das duas funções alinhadas lado a lado.

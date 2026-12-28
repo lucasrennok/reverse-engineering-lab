@@ -7,6 +7,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -34,6 +35,37 @@ pub struct Job {
     pub message: String,
     pub error: Option<AppError>,
     pub log: VecDeque<String>,
+}
+
+/// O que um trabalho do app usa para mostrar andamento e saber se foi cancelado.
+pub struct Progress {
+    jobs: Jobs,
+    id: u64,
+    slot: Arc<Slot>,
+    area: String,
+}
+
+impl Progress {
+    pub fn cancelled(&self) -> bool {
+        self.slot.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn step(&self, done: usize, total: usize) {
+        self.jobs.update(self.id, |job| job.percent = Some((done * 100 / total.max(1)).min(100) as u8));
+    }
+
+    pub fn line(&self, text: impl Into<String>) {
+        self.jobs.update(self.id, |job| job.write(text.into()));
+    }
+}
+
+impl Job {
+    fn write(&mut self, line: String) {
+        self.log.push_back(line);
+        if self.log.len() > LOG_LINES {
+            self.log.pop_front();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -108,8 +140,40 @@ impl Jobs {
     where
         F: FnOnce(Outcome, &str) -> Result<String, AppError> + Send + 'static,
     {
+        let tool = start.tool.to_string();
+        let limit = start.limit;
+        self.spawn(start, move |progress| {
+            let result = progress.jobs.run(progress.id, &progress.slot, &mut command, limit, &tool);
+            let cancelled = matches!(result, Ok(Outcome::Cancelled));
+            let log = progress.jobs.log_of(progress.id);
+            (result.and_then(|outcome| finish(outcome, &log)), cancelled)
+        })
+    }
+
+    /// Trabalho do próprio app em segundo plano, que aparece em Tarefas como os das ferramentas.
+    pub fn task<F>(&self, start: Start, work: F) -> u64
+    where
+        F: FnOnce(&Progress) -> Result<String, AppError> + Send + 'static,
+    {
+        self.spawn(start, move |progress| {
+            let area = progress.area.clone();
+            let result = catch_unwind(AssertUnwindSafe(|| work(progress)))
+                .unwrap_or_else(|_| Err(AppError::new(&area, "A tarefa parou por um erro interno do app")));
+            (result, progress.cancelled())
+        })
+    }
+
+    pub fn state(&self, id: u64) -> Option<&'static str> {
+        self.lock().iter().find(|(job, _)| job.id == id).map(|(job, _)| job.state)
+    }
+
+    fn spawn<F>(&self, start: Start, work: F) -> u64
+    where
+        F: FnOnce(&Progress) -> (Result<String, AppError>, bool) + Send + 'static,
+    {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let slot = Arc::new(Slot::default());
+        let progress = Progress { jobs: self.clone(), id, slot: slot.clone(), area: start.label.clone() };
         let job = Job {
             id,
             tool: start.tool.into(),
@@ -126,7 +190,7 @@ impl Jobs {
         };
         {
             let mut list = self.lock();
-            list.push((job, slot.clone()));
+            list.push((job, slot));
             while list.len() > MAX_FINISHED {
                 let Some(at) = list.iter().position(|(job, _)| job.state != "rodando") else {
                     break;
@@ -134,15 +198,9 @@ impl Jobs {
                 list.remove(at);
             }
         }
-        let jobs = self.clone();
-        let tool = start.tool.to_string();
-        let limit = start.limit;
         std::thread::spawn(move || {
-            let result = jobs.run(id, &slot, &mut command, limit, &tool);
-            let cancelled = matches!(result, Ok(Outcome::Cancelled));
-            let log = jobs.log_of(id);
-            let result = result.and_then(|outcome| finish(outcome, &log));
-            jobs.update(id, |job| {
+            let (result, cancelled) = work(&progress);
+            progress.jobs.update(id, |job| {
                 job.ended = now();
                 match result {
                     Ok(message) => {
@@ -235,10 +293,7 @@ impl Jobs {
                     if percent.is_some() {
                         job.percent = percent;
                     }
-                    job.log.push_back(line);
-                    if job.log.len() > LOG_LINES {
-                        job.log.pop_front();
-                    }
+                    job.write(line);
                 });
             }
         })
@@ -302,6 +357,30 @@ mod tests {
     fn cancelar_e_tempo_limite_matam_os_processos_filhos() {
         assert_eq!(run("sleep 60 & wait", Duration::from_secs(50), true).state, "cancelado");
         assert_eq!(run("sleep 60 & wait", Duration::from_millis(200), false).message, "tempo esgotado");
+    }
+
+    #[test]
+    fn tarefa_do_app_cancela_e_nao_derruba_o_programa() {
+        let jobs = Jobs::default();
+        let start = || Start {
+            tool: "app",
+            label: "Teste".into(),
+            sample: String::new(),
+            sample_name: String::new(),
+            limit: Duration::MAX,
+        };
+        let id = jobs.task(start(), |progress| {
+            while !progress.cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok("parou".into())
+        });
+        assert_eq!(jobs.state(id), Some("rodando"));
+        jobs.cancel(id);
+        let broken = jobs.task(start(), |_| panic!("de propósito"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(jobs.state(id), Some("cancelado"));
+        assert_eq!(jobs.state(broken), Some("falhou"));
     }
 
     #[test]

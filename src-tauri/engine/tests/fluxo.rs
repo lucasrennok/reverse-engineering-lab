@@ -293,3 +293,82 @@ fn texto_para_ia_traz_a_funcao_e_o_aviso() {
     assert!(summary.as_str().unwrap().contains("próximas verificações"));
     assert!(!summary.as_str().unwrap().contains(lab.dir.to_str().unwrap()), "o caminho no computador não vai junto");
 }
+
+#[test]
+fn nomes_e_comentarios_vao_para_a_outra_versao() {
+    black_box(analisa_alguma_coisa(black_box(5)));
+    let lab = Lab::new("levar");
+    let path = lab.write("v1.bin", &fs::read(std::env::current_exe().unwrap()).unwrap());
+    open(&lab, &path);
+    let id = lab.call("functions", json!({ "query": "analisa_alguma_coisa" }))["items"][0]["id"].clone();
+    // A versão nova difere em um byte do cabeçalho; os endereços continuam iguais, o SHA-256 não.
+    lab.call("patchBytes", json!({ "offset": 9, "hex": "7f" }));
+    let copy = lab.dir.join("v2.bin");
+    lab.call("exportPatched", json!({ "path": copy }));
+    lab.call("undoPatches", json!({}));
+    let line = lab.call("function", json!({ "id": id }))["lines"][2]["note"].clone();
+    lab.call("rename", json!({ "id": id, "text": "gera_chave" }));
+    lab.call("comment", json!({ "id": id, "text": "da função" }));
+    lab.call("comment", json!({ "id": line, "text": "da instrução" }));
+    lab.call("mark", json!({ "id": id, "on": true }));
+    lab.call("notes", json!({ "text": "minhas notas" }));
+
+    lab.call("compare", json!({ "path": copy }));
+    let plan = lab.call("carryPlan", json!({}));
+    assert_eq!(plan["there"], json!({ "names": 1, "comments": 2, "marks": 1, "notes": true, "left": 0 }));
+    assert_eq!(plan["here"]["names"], 0);
+    assert_eq!(lab.call("carry", json!({ "on": false }))["total"], 5);
+    assert_eq!(lab.call("carryPlan", json!({}))["there"]["names"], 0, "o que já foi não vai de novo");
+    // A amostra aberta continua sendo a última.
+    assert_eq!(lab.call("recents", json!({}))[0]["name"], "v1.bin");
+
+    // Do outro lado, o que a pessoa já tinha escrito não é trocado.
+    open(&lab, &copy);
+    let function = lab.call("function", json!({ "id": id }));
+    assert_eq!((&function["name"], &function["comment"]), (&json!("gera_chave"), &json!("da função")));
+    assert_eq!(function["lines"][2]["comment"], "da instrução");
+    lab.call("rename", json!({ "id": id, "text": "outro_nome" }));
+    lab.call("compare", json!({ "path": path }));
+    assert_eq!(lab.call("carry", json!({ "on": true }))["total"], 0);
+    assert_eq!(lab.call("function", json!({ "id": id }))["name"], "outro_nome");
+}
+
+fn wait(lab: &Lab) -> Value {
+    for _ in 0..1200 {
+        let job = lab.call("jobs", json!({}))[0].clone();
+        if job["state"] != "rodando" {
+            return job;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("a tarefa não terminou");
+}
+
+#[test]
+fn pasta_inteira_mostra_quais_arquivos_batem() {
+    let lab = Lab::new("pasta");
+    let folder = lab.dir.join("amostras");
+    fs::create_dir_all(folder.join("dentro")).unwrap();
+    fs::write(folder.join("a.txt"), "tem a senha-unica aqui").unwrap();
+    fs::write(folder.join("dentro/b.txt"), "nada de mais").unwrap();
+    fs::write(folder.join("falso.apk"), b"PK\x03\x04 isto nao e um zip").unwrap();
+    fs::write(folder.join("vazio"), "").unwrap();
+    let rule = "rule achou { strings: $a = \"senha-unica\" condition: $a }";
+    lab.call("saveRule", json!({ "name": "minha", "text": rule, "on": true }));
+    fs::write(lab.dir.join("dados/regras/quebrada.yar"), "rule x {").unwrap();
+
+    lab.call("scanFolder", json!({ "path": folder }));
+    let job = wait(&lab);
+    assert_eq!(job["state"], "pronto", "{job}");
+    let scan = lab.call("folderRows", json!({ "index": 0 }));
+    assert_eq!((&scan["total"], &scan["done"]), (&json!(3), &json!(3)), "o vazio fica de fora");
+    assert_eq!(scan["rules"], json!(["achou"]));
+    assert_eq!(scan["problems"].as_array().unwrap().len(), 1, "regra quebrada não impede as outras");
+    let rows = scan["rows"].as_array().unwrap();
+    let row = |name: &str| rows.iter().find(|r| r["name"].as_str().unwrap().ends_with(name)).unwrap();
+    assert_eq!(row("a.txt")["yara"][0]["rule"], "achou");
+    assert!(row("b.txt")["yara"].as_array().unwrap().is_empty());
+    assert!(!row("falso.apk")["error"].as_str().unwrap().is_empty());
+    assert!(lab.call("folderRows", json!({ "index": 3 }))["rows"].as_array().unwrap().is_empty());
+    assert!(lab.engine.call("scanFolder", json!({ "path": lab.dir.join("nada") })).is_err());
+}

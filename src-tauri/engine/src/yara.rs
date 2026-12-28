@@ -70,14 +70,31 @@ pub fn check(text: &str) -> Value {
     }
 }
 
+/// Um arquivo de regras já compilado. Vale a pena guardar quando são muitas amostras.
+pub struct Ready {
+    file: String,
+    scanner: Scanner,
+}
+
+impl Ready {
+    pub fn new(file: &str, text: &str) -> Result<Self> {
+        let scanner = compile(text).map_err(|problem| {
+            AppError::new(AREA, format!("{file} tem um erro na linha {}", problem.line))
+                .detail(problem.text)
+                .hint("Abra a página Regras para corrigir.")
+                .page("regras")
+        })?;
+        Ok(Self { file: file.into(), scanner })
+    }
+
+    pub fn rules(&self) -> Vec<String> {
+        self.scanner.rules().map(|rule| rule.name.to_string()).collect()
+    }
+}
+
 /// Procura no arquivo e, em pacotes, também no DEX e no manifesto, que ficam compactados dentro dele.
-pub fn scan(analysis: &Analysis, file: &str, text: &str) -> Result<Vec<Value>> {
-    let scanner = compile(text).map_err(|problem| {
-        AppError::new(AREA, format!("{file} tem um erro na linha {}", problem.line))
-            .detail(problem.text)
-            .hint("Abra a página Regras para corrigir.")
-            .page("regras")
-    })?;
+pub fn scan(analysis: &Analysis, rules: &Ready) -> Result<Vec<Value>> {
+    let Ready { file, scanner } = rules;
     let mut out = Vec::new();
     let mut run = |data: &[u8], place: &str| -> Result<()> {
         let result = scanner.scan_mem(data).map_err(|(error, _)| {
@@ -206,11 +223,24 @@ impl Rules {
             .collect()
     }
 
-    /// Roda todas as regras salvas. Um arquivo com problema não impede os outros.
-    pub fn scan_all(&self, analysis: &Analysis) -> (Vec<Value>, Vec<AppError>) {
-        let (mut hits, mut problems) = (Vec::new(), Vec::new());
+    /// Regras salvas prontas para uso. Um arquivo com problema não impede os outros.
+    pub fn ready(&self) -> (Vec<Ready>, Vec<AppError>) {
+        let (mut ready, mut problems) = (Vec::new(), Vec::new());
         for name in self.names() {
-            match self.read(&name).and_then(|text| scan(analysis, &name, &text)) {
+            match self.read(&name).and_then(|text| Ready::new(&name, &text)) {
+                Ok(rules) => ready.push(rules),
+                Err(error) => problems.push(error),
+            }
+        }
+        (ready, problems)
+    }
+
+    /// Roda todas as regras salvas.
+    pub fn scan_all(&self, analysis: &Analysis) -> (Vec<Value>, Vec<AppError>) {
+        let (ready, mut problems) = self.ready();
+        let mut hits = Vec::new();
+        for rules in &ready {
+            match scan(analysis, rules) {
                 Ok(found) => hits.extend(found),
                 Err(error) => problems.push(error),
             }

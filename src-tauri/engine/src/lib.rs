@@ -6,6 +6,7 @@ pub mod android;
 mod bytes;
 mod compare;
 pub mod error;
+mod folder;
 pub mod jobs;
 pub mod model;
 pub mod native;
@@ -21,7 +22,8 @@ pub mod view;
 mod yara;
 
 use error::{AppError, Result};
-use jobs::{Jobs, Outcome, Start};
+use folder::Scan;
+use jobs::{Jobs, Outcome, Progress, Start};
 use model::{parse_addr, Analysis, Arch, Kind};
 use outputs::PseudoMap;
 use serde::de::DeserializeOwned;
@@ -47,8 +49,20 @@ struct Session {
     pseudo: PseudoMap,
     /// O que as regras YARA salvas encontraram.
     yara: Vec<Value>,
-    /// Outra amostra, aberta só para comparar.
-    other: Option<(Arc<Analysis>, Project)>,
+    other: Option<Other>,
+}
+
+/// Outra amostra, aberta só para comparar.
+struct Other {
+    analysis: Arc<Analysis>,
+    project: Project,
+    pairs: Vec<compare::Pair>,
+}
+
+impl Other {
+    fn view(&self) -> View<'_> {
+        View { analysis: &self.analysis, project: &self.project }
+    }
 }
 
 pub struct Engine {
@@ -58,6 +72,7 @@ pub struct Engine {
     tools: Mutex<Toolset>,
     jobs: Jobs,
     rules: Rules,
+    folder: Arc<Mutex<Scan>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -117,6 +132,7 @@ impl Engine {
             tools: Mutex::new(Toolset::default()),
             jobs: Jobs::default(),
             rules,
+            folder: Arc::default(),
         })
     }
 
@@ -210,6 +226,10 @@ impl Engine {
             "prompt" => self.prompt(&a.id, a.on),
             "compare" => self.compare(Path::new(&a.path)),
             "compareFunction" => self.compare_function(&a.id, &a.target),
+            "carryPlan" => self.carry_plan(),
+            "carry" => self.carry(a.on),
+            "scanFolder" => self.scan_folder(Path::new(&a.path)),
+            "folderRows" => Ok(lock(&self.folder).rows(a.index)),
             "rules" => Ok(json!(self.rules.list())),
             "readRule" => Ok(json!(self.rules.read(&a.name)?)),
             "saveRule" => {
@@ -224,12 +244,13 @@ impl Engine {
             "testRule" => {
                 // O teste pode demorar; não segura a amostra enquanto isso.
                 let analysis = self.with(|s| Ok(s.analysis.clone()))?;
-                Ok(json!(yara::scan(&analysis, "Esta regra", &a.text)?))
+                Ok(json!(yara::scan(&analysis, &yara::Ready::new("Esta regra", &a.text)?)?))
             }
             "snippet" => self.snippet(&a),
             "tools" => reply(&lock(&self.tools).statuses),
             "detectTools" => self.detect_tools(),
             "run" => self.run(&a.tool, &a.target),
+            "runAll" => self.run_all(),
             "jobs" => reply(self.jobs.list()),
             "cancelJob" => {
                 self.jobs.cancel(a.job);
@@ -361,7 +382,7 @@ impl Engine {
             "edits": self.edits(&a.sha256), "rebuilt": self.rebuilt(&a.sha256),
             "yara": s.yara, "canGraph": !a.native.as_ref().is_some_and(|n| matches!(n.arch, Arch::Arm | Arch::Unsupported)),
             "outputs": self.output_folders(&a.sha256),
-            "tools": tools_for(a.kind), "notes": s.project.notes, "patches": s.project.patches.len(), "parent": s.project.parent,
+            "tools": tools_for(a.kind), "pending": self.pending(a), "notes": s.project.notes, "patches": s.project.patches.len(), "parent": s.project.parent,
         })
     }
 
@@ -723,24 +744,64 @@ impl Engine {
                 .hint("Compare duas versões do mesmo programa, na mesma arquitetura."));
         }
         let other = self.store.project(&theirs.sha256);
-        let result = compare::summary(
+        let (result, pairs) = compare::summary(
             &View { analysis: &mine, project: &project },
             &View { analysis: &theirs, project: &other },
         );
         let mut guard = lock(&self.session);
         let session = guard.as_mut().filter(|s| s.analysis.sha256 == mine.sha256).ok_or_else(no_sample)?;
-        session.other = Some((theirs, other));
+        session.other = Some(Other { analysis: theirs, project: other, pairs });
         Ok(result)
     }
 
     fn compare_function(&self, id: &str, other: &str) -> Result<Value> {
         let (id, target) = (address(id)?, address(other)?);
         self.with(|s| {
-            let (analysis, project) =
-                s.other.as_ref().ok_or_else(|| AppError::new("Comparar", "Escolha de novo o arquivo para comparar"))?;
-            compare::function(&s.view(), &View { analysis, project }, id, target)
+            compare::function(&s.view(), &s.other()?.view(), id, target)
                 .ok_or_else(|| AppError::new("Comparar", "Função não encontrada"))
         })
+    }
+
+    /// O que dá para levar em cada direção.
+    fn carry_plan(&self) -> Result<Value> {
+        self.with(|s| {
+            let other = s.other()?;
+            if other.analysis.sha256 == s.analysis.sha256 {
+                return Ok(json!({ "here": compare::Carry::default(), "there": compare::Carry::default() }));
+            }
+            let here = compare::carry(&other.view(), &s.view(), &other.pairs, true).1;
+            let there = compare::carry(&s.view(), &other.view(), &other.pairs, false).1;
+            Ok(json!({ "here": here, "there": there }))
+        })
+    }
+
+    /// Leva nomes e comentários para a amostra aberta (`here`) ou para a comparada.
+    fn carry(&self, here: bool) -> Result<Value> {
+        let mut guard = lock(&self.session);
+        let session = guard.as_mut().ok_or_else(no_sample)?;
+        let other = session.other()?;
+        if other.analysis.sha256 == session.analysis.sha256 {
+            return Err(AppError::new("Comparar", "São o mesmo arquivo"));
+        }
+        let (from, to) = if here { (other.view(), session.view()) } else { (session.view(), other.view()) };
+        let (mut project, done) = compare::carry(&from, &to, &other.pairs, here);
+        if !here && project.sha256.is_empty() {
+            // Ainda não tinha trabalho salvo. A data fica logo atrás para não virar a última aberta.
+            let a = &other.analysis;
+            project.sha256.clone_from(&a.sha256);
+            project.name.clone_from(&a.name);
+            project.path = a.path.display().to_string();
+            project.kind = a.kind.label().into();
+            project.size = a.bytes.len() as u64;
+            project.opened_at = session.project.opened_at.saturating_sub(1);
+        }
+        self.store.save_project(&project)?;
+        if here {
+            session.project = project;
+        } else if let Some(other) = &mut session.other {
+            other.project = project;
+        }
+        Ok(json!({ "total": done.total(), "left": done.left }))
     }
 
     fn scan_rules(&self) -> Result<Value> {
@@ -902,8 +963,146 @@ impl Engine {
 
     /// Inicia uma ferramenta na amostra aberta. `target` pede uma função só (Ghidra).
     fn run(self: &Arc<Self>, tool: &str, target: &str) -> Result<Value> {
-        let (analysis, name, path) =
-            self.with(|s| Ok((s.analysis.clone(), s.project.name.clone(), PathBuf::from(&s.project.path))))?;
+        let (analysis, name) = self.with(|s| Ok((s.analysis.clone(), s.project.name.clone())))?;
+        Ok(json!(self.start_tool(&analysis, name, tool, target)?))
+    }
+
+    /// Ferramentas da análise completa que ainda não terminaram nesta amostra.
+    fn pending(&self, analysis: &Analysis) -> Vec<&'static str> {
+        let done = self.output_folders(&analysis.sha256);
+        let ghidra = self.store.sample_dir(&analysis.sha256).join("ghidra").join("completo").is_file();
+        tools_for(analysis.kind)
+            .iter()
+            .copied()
+            // Em .NET o Ghidra só mostra o carregador; o código de verdade sai do ILSpy.
+            .filter(|&tool| tool != "ghidra" || analysis.kind != Kind::Dotnet)
+            .filter(|tool| if *tool == "ghidra" { !ghidra } else { !done.contains(tool) })
+            .collect()
+    }
+
+    /// Roda, uma depois da outra, as ferramentas que faltam. Uma falha não impede as seguintes.
+    fn run_all(self: &Arc<Self>) -> Result<Value> {
+        let area = "Análise completa";
+        let (analysis, name) = self.with(|s| Ok((s.analysis.clone(), s.project.name.clone())))?;
+        if self.jobs.busy(&analysis.sha256) {
+            return Err(AppError::new(area, "Já há uma tarefa rodando nesta amostra")
+                .hint("Acompanhe em Tarefas.")
+                .page("tarefas"));
+        }
+        let pending = self.pending(&analysis);
+        if pending.is_empty() {
+            return Err(AppError::new(area, "Não falta nenhuma ferramenta para este arquivo"));
+        }
+        if lock(&self.tools).statuses.is_empty() {
+            self.detect_tools()?;
+        }
+        let ready: Vec<&str> = {
+            let set = lock(&self.tools);
+            let ok = |id: &str| set.statuses.iter().any(|s| s.id == id && s.state == "ok");
+            pending.iter().copied().filter(|id| ok(id)).collect()
+        };
+        let label = |list: &[&str]| {
+            list.iter().filter_map(|id| tools::info(id).ok()).map(|t| t.name).collect::<Vec<_>>().join(", ")
+        };
+        let missing = label(&pending.iter().copied().filter(|id| !ready.contains(id)).collect::<Vec<_>>());
+        if ready.is_empty() {
+            return Err(AppError::new(area, format!("Falta configurar: {missing}"))
+                .hint("Veja em Configurações > Ferramentas.")
+                .page("configuracoes"));
+        }
+        let start = Start {
+            tool: "completa",
+            label: format!("Análise completa de {name}"),
+            sample: analysis.sha256.clone(),
+            sample_name: name.clone(),
+            limit: Duration::MAX,
+        };
+        let engine = Arc::clone(self);
+        let id = self.jobs.task(start, move |progress| {
+            let (mut done, mut failed) = (Vec::new(), Vec::new());
+            for (at, tool) in ready.iter().copied().enumerate() {
+                if progress.cancelled() {
+                    break;
+                }
+                progress.step(at, ready.len());
+                progress.line(format!("{} de {}: {}", at + 1, ready.len(), label(&[tool])));
+                let state = match engine.start_tool(&analysis, name.clone(), tool, "") {
+                    Ok(child) => engine.follow(child, progress),
+                    Err(error) => {
+                        progress.line(error.to_string());
+                        engine.store.log("erro", &name, error);
+                        "falhou"
+                    }
+                };
+                progress.line(format!("{}: {state}", label(&[tool])));
+                if state == "pronto" {
+                    done.push(tool);
+                } else {
+                    failed.push(tool);
+                }
+            }
+            if progress.cancelled() {
+                return Err(AppError::new(area, "Cancelado por você"));
+            }
+            let mut message = Vec::new();
+            for (title, list) in
+                [("Pronto", label(&done)), ("Não terminou", label(&failed)), ("Não configurado", missing)]
+            {
+                if !list.is_empty() {
+                    message.push(format!("{title}: {list}"));
+                }
+            }
+            let message = message.join(". ");
+            if done.is_empty() {
+                return Err(AppError::new(area, message).hint("O motivo está na tarefa de cada ferramenta."));
+            }
+            Ok(message)
+        });
+        Ok(json!(id))
+    }
+
+    /// Espera uma tarefa terminar; cancelar a de fora cancela a de dentro.
+    fn follow(&self, id: u64, progress: &Progress) -> &'static str {
+        loop {
+            match self.jobs.state(id) {
+                Some("rodando") => {}
+                Some(state) => return state,
+                None => return "pronto",
+            }
+            if progress.cancelled() {
+                self.jobs.cancel(id);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    fn scan_folder(self: &Arc<Self>, folder: &Path) -> Result<Value> {
+        if self.jobs.running("", "pasta") {
+            return Err(AppError::new(folder::AREA, "Já há uma pasta sendo analisada")
+                .hint("Espere ou cancele em Tarefas.")
+                .page("tarefas"));
+        }
+        let list = folder::list(folder, &self.store.dir)?;
+        let (rules, problems) = self.rules.ready();
+        for problem in &problems {
+            self.store.log("aviso", "", problem.clone());
+        }
+        *lock(&self.folder) = Scan::new(folder, &list, &rules, &problems);
+        let start = Start {
+            tool: "pasta",
+            label: format!("Analisar pasta {}", folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy()),
+            sample: String::new(),
+            sample_name: String::new(),
+            limit: Duration::MAX,
+        };
+        let (shared, settings) = (self.folder.clone(), self.settings());
+        let id =
+            self.jobs.task(start, move |progress| Ok(folder::run(&shared, &list.files, &rules, &settings, progress)));
+        Ok(json!(id))
+    }
+
+    fn start_tool(self: &Arc<Self>, analysis: &Arc<Analysis>, name: String, tool: &str, target: &str) -> Result<u64> {
+        let path = PathBuf::from(self.store.project(&analysis.sha256).path);
         let job_tool = if tool == "remontar" { "apktool" } else { tool };
         let info = tools::info(job_tool)?;
         if !tools_for(analysis.kind).contains(&job_tool) {
@@ -939,7 +1138,7 @@ impl Engine {
         };
         let id = match tool {
             "ghidra" => {
-                let (command, files) = ghidra_command(&set, &settings, &analysis, &path, &output, target)?;
+                let (command, files) = ghidra_command(&set, &settings, analysis, &path, &output, target)?;
                 if !target.is_empty() {
                     start.label = format!("Ghidra em uma função de {}", start.sample_name);
                 }
@@ -985,7 +1184,7 @@ impl Engine {
                 self.jobs.start(start, command, move |outcome, log| done(folder_result(area, &output, outcome, log)))
             }
         };
-        Ok(json!(id))
+        Ok(id)
     }
 
     fn job_finished(&self, sha256: &str, result: &Result<String>) {
@@ -1026,6 +1225,10 @@ impl Engine {
 }
 
 impl Session {
+    fn other(&self) -> Result<&Other> {
+        self.other.as_ref().ok_or_else(|| AppError::new("Comparar", "Escolha de novo o arquivo para comparar"))
+    }
+
     fn view(&self) -> View<'_> {
         View { analysis: &self.analysis, project: &self.project }
     }
@@ -1217,7 +1420,10 @@ fn ghidra_result(files: &GhidraFiles, outcome: Outcome, log: &str) -> Result<Str
     if grew {
         return match end {
             Ok(_) if files.single => Ok("Função descompilada".into()),
-            Ok(_) => Ok("Pseudocódigo pronto".into()),
+            Ok(_) => {
+                let _ = fs::write(files.dir.join("completo"), "");
+                Ok("Pseudocódigo pronto".into())
+            }
             // Cancelar no meio não joga fora o que já foi exportado.
             Err(_) => Ok("Interrompido, mas as funções já exportadas foram guardadas".into()),
         };

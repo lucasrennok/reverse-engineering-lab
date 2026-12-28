@@ -3,13 +3,14 @@
 //! ```text
 //! dados/
 //!   settings.json
-//!   logs.jsonl, logs.txt, logs.antigo.txt
+//!   logs.jsonl, logs.txt, logs_<dia>_<mês>_<ano>_<hora>_<minuto>.txt
 //!   samples/<sha256>/project.json     nomes, comentários, anotações e alterações
 //!   samples/<sha256>/{ghidra,jadx,apktool,ilspy,itens}/   saída das ferramentas
 //! ```
 
 use crate::error::{AppError, Result};
 use crate::settings::Settings;
+use chrono::Local;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,8 +20,10 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_EVENTS: usize = 500;
-/// Tamanho em que logs.txt vira logs.antigo.txt e recomeça.
+/// Tamanho em que logs.txt é arquivado com a data no nome e recomeça.
 const MAX_LOG: u64 = 2 * 1024 * 1024;
+/// Quantos registros arquivados ficam; os mais antigos são apagados.
+const MAX_ARCHIVES: usize = 10;
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -127,10 +130,10 @@ impl Store {
         let time = now();
         let path = self.dir.join("logs.txt");
         if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
-            let _ = fs::rename(&path, self.dir.join("logs.antigo.txt"));
+            self.archive_log(&path);
         }
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let when = crate::native::date(time / 1000);
+            let when = Local::now().format("%d/%m/%Y %H:%M:%S");
             let _ = writeln!(file, "[{when}] {} {error}", level.to_uppercase());
         }
         match events.last_mut() {
@@ -150,6 +153,36 @@ impl Store {
         self.save_events(&events);
     }
 
+    fn archive_log(&self, path: &Path) {
+        let name = Local::now().format("logs_%d_%m_%Y_%H_%M").to_string();
+        // Dois no mesmo minuto: o segundo ganha um número em vez de apagar o primeiro.
+        let free = (1..)
+            .map(|n| self.dir.join(if n == 1 { format!("{name}.txt") } else { format!("{name}_{n}.txt") }))
+            .find(|path| !path.exists());
+        if let Some(free) = free {
+            let _ = fs::rename(path, free);
+        }
+        for old in self.archives().iter().rev().skip(MAX_ARCHIVES) {
+            let _ = fs::remove_file(old);
+        }
+    }
+
+    /// Registros arquivados, do mais antigo ao mais novo.
+    fn archives(&self) -> Vec<PathBuf> {
+        let mut list: Vec<(SystemTime, PathBuf)> = fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.starts_with("logs_") && name.ends_with(".txt")
+            })
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+            .collect();
+        list.sort();
+        list.into_iter().map(|(_, path)| path).collect()
+    }
+
     pub fn events(&self) -> Vec<Event> {
         let events = self.events.lock().unwrap_or_else(|e| e.into_inner());
         events.iter().rev().cloned().collect()
@@ -162,8 +195,9 @@ impl Store {
             Some(id) => events.retain(|e| e.id != id),
             None => {
                 events.clear();
-                for name in ["logs.txt", "logs.antigo.txt"] {
-                    let _ = fs::remove_file(self.dir.join(name));
+                let _ = fs::remove_file(self.dir.join("logs.txt"));
+                for path in self.archives() {
+                    let _ = fs::remove_file(path);
                 }
             }
         }
@@ -238,14 +272,23 @@ mod tests {
     }
 
     #[test]
-    fn registro_em_texto_nao_cresce_sem_limite() {
+    fn registro_cheio_e_arquivado_com_a_data_sem_apagar_os_anteriores() {
         let store = store("registro");
-        fs::write(store.dir.join("logs.txt"), vec![b'x'; MAX_LOG as usize + 1]).unwrap();
-        store.log("erro", "", AppError::new("Teste", "novo"));
+        let fill = || {
+            fs::write(store.dir.join("logs.txt"), vec![b'x'; MAX_LOG as usize + 1]).unwrap();
+            store.log("erro", "", AppError::new("Teste", "novo"));
+        };
+        fill();
+        fill();
         assert!(fs::read_to_string(store.dir.join("logs.txt")).unwrap().len() < 200);
-        assert!(store.dir.join("logs.antigo.txt").is_file());
+        let archives = store.archives();
+        assert_eq!(archives.len(), 2, "{archives:?}");
+        let year = Local::now().format("_%Y_").to_string();
+        assert!(archives.iter().all(|path| path.to_string_lossy().contains(&year)));
+        (0..MAX_ARCHIVES).for_each(|_| fill());
+        assert_eq!(store.archives().len(), MAX_ARCHIVES);
         store.clear_events(None);
-        assert!(!store.dir.join("logs.antigo.txt").exists());
+        assert!(store.archives().is_empty());
         fs::remove_dir_all(&store.dir).unwrap();
     }
 

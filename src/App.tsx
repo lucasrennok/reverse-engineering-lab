@@ -10,6 +10,7 @@ import {
   CircleCheck,
   FileText,
   FolderOpen,
+  FolderSearch,
   GitCompareArrows,
   House,
   ListChecks,
@@ -31,6 +32,7 @@ import type { Page, Sample } from './types';
 import { SavePatched, Spinner } from './ui/common';
 import { FileMap } from './ui/FileMap';
 import { Search } from './ui/Search';
+import { Batch } from './pages/Batch';
 import { Bytes } from './pages/Bytes';
 import { Code } from './pages/Code';
 import { Compare } from './pages/Compare';
@@ -181,6 +183,7 @@ export default function App() {
           </div>
         )}
         <span className="spacer" />
+        {item({ page: 'pasta', name: 'Analisar pasta', icon: FolderSearch })}
         {item(
           { page: 'regras', name: 'Regras', icon: ScrollText },
           app.snippets.length > 0 && <small className="badge busy">{app.snippets.length}</small>,
@@ -262,6 +265,7 @@ export default function App() {
             {page === 'pacote' && <PackagePage />}
             {page === 'relatorio' && <Report />}
             {page === 'comparar' && <Compare />}
+            {page === 'pasta' && <Batch />}
             {page === 'regras' && <Rules />}
             {page === 'tarefas' && <Tasks />}
             {page === 'erros' && <Errors />}

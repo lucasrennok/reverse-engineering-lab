@@ -45,7 +45,10 @@ export function Errors() {
           />
           Mostrar avisos
         </label>
-        <button onClick={() => void call('reveal', { kind: 'logs' }).catch(fail)}>
+        <button
+          title="Ao passar de 2 MB, o arquivo é guardado na pasta de dados com a data no nome"
+          onClick={() => void call('reveal', { kind: 'logs' }).catch(fail)}
+        >
           <FolderOpen size={14} /> Abrir logs.txt
         </button>
         <button disabled={!events.length} onClick={() => void clear()}>

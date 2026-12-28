@@ -1,4 +1,4 @@
-import { FolderOpen, Trash2, TriangleAlert } from 'lucide-react';
+import { FolderOpen, FolderSearch, Trash2, TriangleAlert } from 'lucide-react';
 import { call } from '../api';
 import { bytes, plural, when } from '../format';
 import { useApp } from '../store';
@@ -7,6 +7,7 @@ import type { Recent } from '../types';
 export function Home() {
   const {
     choose,
+    scanFolder,
     recents,
     openSample,
     tools,
@@ -46,6 +47,9 @@ export function Home() {
           Clique ou arraste para cá. EXE, DLL, ELF, SO, APK, DEX, JAR, ou qualquer outro para ver em
           bytes.
         </span>
+      </button>
+      <button className="wide-button" onClick={() => void scanFolder()}>
+        <FolderSearch size={16} /> Analisar uma pasta inteira de uma vez
       </button>
 
       {!detecting && missing.length > 0 && (

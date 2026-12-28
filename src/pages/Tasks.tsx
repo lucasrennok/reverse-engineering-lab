@@ -24,7 +24,7 @@ export function Tasks() {
   if (!jobs.length) {
     return (
       <Empty icon={ListChecks} title="Nenhuma tarefa nesta sessão">
-        <p>O andamento do Ghidra, JADX, Apktool e ILSpy aparece aqui.</p>
+        <p>O andamento das ferramentas e da análise de pastas aparece aqui.</p>
         {sample?.tools.map((id) => {
           const tool = tools.find((item) => item.id === id && item.state === 'ok');
           return (
@@ -49,13 +49,17 @@ export function Tasks() {
           toggle={() => setOpen(job.id === shown ? -1 : job.id)}
           cancel={() => void call('cancelJob', { job: job.id }).catch(fail)}
           see={
-            job.state === 'pronto' && job.sample === sample?.sha256
-              ? () =>
-                  go({
-                    page: 'codigo',
-                    tool: ['ghidra', 'remontar'].includes(job.tool) ? undefined : job.tool,
-                  })
-              : undefined
+            job.tool === 'pasta'
+              ? () => go({ page: 'pasta' })
+              : job.state === 'pronto' && job.sample === sample?.sha256
+                ? () =>
+                    go({
+                      page: 'codigo',
+                      tool: ['ghidra', 'remontar', 'completa'].includes(job.tool)
+                        ? undefined
+                        : job.tool,
+                    })
+                : undefined
           }
         />
       ))}
@@ -84,7 +88,9 @@ function Task(props: {
             {when(job.started)}, {duration((job.ended || now) - job.started)}
           </small>
         </button>
-        {see && <button onClick={see}>Ver código</button>}
+        {see && (
+          <button onClick={see}>{job.tool === 'pasta' ? 'Ver resultado' : 'Ver código'}</button>
+        )}
         {job.state === 'rodando' && (
           <button onClick={cancel}>
             <Square size={13} /> Cancelar

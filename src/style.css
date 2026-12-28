@@ -786,7 +786,28 @@ kbd {
   top: 2px;
 }
 
+.batch-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 2fr) minmax(0, 1fr) 105px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.stack > .notice {
+  margin: 6px 12px;
+}
+.stack > progress {
+  flex: none;
+}
+
 /* Início e resumo */
+.wide-button {
+  display: flex;
+  width: 100%;
+  margin-block: 8px 0;
+}
 .drop {
   display: flex;
   width: 100%;

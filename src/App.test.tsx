@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
-import { call, pickFile } from './api';
+import { call, pickFile, pickFolder } from './api';
 import { AppProvider } from './store';
 import type { Comparison, Sample, Settings, Tool } from './types';
 
@@ -71,6 +71,7 @@ const sample: Sample = {
   counts: { functions: 1, strings: 1, imports: 1, exports: 0, entries: 0, decompiled: 0 },
   outputs: [],
   tools: ['ghidra'],
+  pending: ['ghidra'],
   notes: '',
   patches: 0,
   parent: null,
@@ -273,8 +274,10 @@ it('mostra falhas na página Erros com detalhes e como resolver', async () => {
       count: 2,
     },
   ];
-  answers.run = Object.assign(new Error('O Ghidra não abriu'), { hint: 'Escolha a pasta certa' });
-  await mouse.click(screen.getByRole('button', { name: /Recuperar código com Ghidra/ }));
+  answers.runAll = Object.assign(new Error('O Ghidra não abriu'), {
+    hint: 'Escolha a pasta certa',
+  });
+  await mouse.click(screen.getByRole('button', { name: /Análise completa/ }));
   await mouse.click(await screen.findByRole('button', { name: 'Ver detalhes' }));
   expect(await screen.findByText('linha técnica')).toBeTruthy();
   expect(screen.getByText('2 vezes')).toBeTruthy();
@@ -521,4 +524,61 @@ it('copia a função com o pedido pronto para uma IA', async () => {
   await mouse.click(await screen.findByRole('button', { name: 'Copiar função' }));
   expect(sent('prompt')).toEqual([{ id: '0x401000', on: false }]);
   expect(await navigator.clipboard.readText()).toBe('pedido pronto');
+});
+
+it('analisa uma pasta e filtra pela regra', async () => {
+  const mouse = userEvent.setup();
+  const row = {
+    path: '/p/a.exe',
+    name: 'a.exe',
+    size: 10,
+    kind: 'pe',
+    kindLabel: 'Executável Windows (PE)',
+    findings: [['alto', 'Injeta código']],
+    yara: [{ file: 'f', rule: 'minha_regra', tags: [], meta: [], place: '', hits: [] }],
+    error: '',
+  };
+  answers.scanFolder = 7;
+  answers.jobs = [
+    {
+      id: 7,
+      tool: 'pasta',
+      label: 'Analisar pasta p',
+      sample: '',
+      sampleName: '',
+      state: 'pronto',
+      started: 0,
+      ended: 1,
+      percent: null,
+      message: 'ok',
+      error: null,
+      log: [],
+    },
+  ];
+  answers.folderRows = {
+    folder: '/p',
+    total: 2,
+    done: 2,
+    cut: false,
+    rules: ['minha_regra'],
+    problems: [],
+    rows: [{ ...row, path: '/p/b.txt', name: 'b.txt', kind: 'raw', findings: [], yara: [] }, row],
+  };
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  vi.mocked(pickFolder).mockResolvedValue('/p');
+  await mouse.click(await screen.findByRole('button', { name: /Analisar uma pasta inteira/ }));
+  const list = await screen.findByRole('listbox', { name: 'Arquivos da pasta' });
+  // Quem bateu com uma regra vem primeiro.
+  expect(within(list).getAllByRole('option')[0].textContent).toContain('a.exe');
+  await mouse.click(screen.getByRole('button', { name: /^minha_regra/ }));
+  expect(within(list).queryByText('b.txt')).toBeNull();
+  await mouse.click(within(list).getByText('a.exe'));
+  await mouse.click(await screen.findByRole('button', { name: 'Abrir para análise' }));
+  expect(sent('open')).toContainEqual({ path: '/p/a.exe' });
+  await mouse.click(await screen.findByRole('button', { name: 'Análise completa' }));
+  expect(sent('runAll')).toHaveLength(1);
 });

@@ -16,6 +16,7 @@ export const PAGES: { page: Page; name: string; words: string }[] = [
   { page: 'relatorio', name: 'Relatório', words: 'anotações exportar' },
   { page: 'comparar', name: 'Comparar', words: 'versões diferença diff' },
   { page: 'regras', name: 'Regras', words: 'yara identificar assinatura modelo' },
+  { page: 'pasta', name: 'Analisar pasta', words: 'varredura lote yara vários arquivos' },
   { page: 'tarefas', name: 'Tarefas', words: 'ghidra jadx andamento cancelar' },
   { page: 'erros', name: 'Erros', words: 'logs avisos falhas' },
   { page: 'configuracoes', name: 'Configurações', words: 'tema ferramentas java caminho limite' },
@@ -58,7 +59,7 @@ export function Search({ onClose }: { onClose: () => void }) {
     const needle = plain(query.trim());
     const allowed = PAGES.filter(
       ({ page }) =>
-        sample || ['inicio', 'regras', 'tarefas', 'erros', 'configuracoes'].includes(page),
+        sample || ['inicio', 'pasta', 'regras', 'tarefas', 'erros', 'configuracoes'].includes(page),
     );
     const pages = allowed
       .filter(({ name, words }) => plain(`${name} ${words}`).includes(needle))

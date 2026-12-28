@@ -1,9 +1,9 @@
-import { FolderOpen, GitCompareArrows } from 'lucide-react';
+import { ArrowRightLeft, FolderOpen, GitCompareArrows } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { call, pickFile } from '../api';
-import { bytes, count } from '../format';
+import { bytes, count, plural } from '../format';
 import { useApp, useLoad } from '../store';
-import type { Comparison, FunctionSide, Line, Sides } from '../types';
+import type { Carry, Comparison, FunctionSide, Line, Sides } from '../types';
 import { Empty, Spinner } from '../ui/common';
 import { VirtualList } from '../ui/VirtualList';
 
@@ -100,6 +100,7 @@ export function Compare() {
                 </button>
               ))}
           </div>
+          <CarryBar data={data} again={() => start(data.path)} />
           {tab === 'funcoes' && <Functions key={data.sha256} data={data} />}
           {tab === 'textos' && <Lists sides={data.texts} other={data.name} />}
           {tab === 'importacoes' && <Lists sides={data.imports} other={data.name} />}
@@ -131,6 +132,57 @@ export function Compare() {
       )}
     </div>
   );
+}
+
+/** Oferece levar nomes e comentários entre as versões, quando há o que levar. */
+function CarryBar({ data, again }: { data: Comparison; again: () => Promise<void> }) {
+  const { sample, notify, fail, refresh, reloadRecents } = useApp();
+  const { data: plan } = useLoad<{ here: Carry; there: Carry }>('carryPlan', { sha: data.sha256 });
+  const [busy, setBusy] = useState(false);
+  if (!plan || !sample) return null;
+  const sides = [
+    { here: true, carry: plan.here, from: data.name, to: sample.name },
+    { here: false, carry: plan.there, from: sample.name, to: data.name },
+  ];
+
+  async function move(here: boolean, to: string) {
+    setBusy(true);
+    try {
+      const { total } = await call<{ total: number }>('carry', { on: here });
+      await Promise.all([refresh(), reloadRecents()]);
+      // Os nomes da lista mudaram.
+      await again();
+      notify(`${plural(total, 'item levado', 'itens levados')} para ${to}`);
+    } catch (problem) {
+      fail(problem);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return sides.map(({ here, carry, from, to }) => {
+    const parts = [
+      carry.names && plural(carry.names, 'nome', 'nomes'),
+      carry.comments && plural(carry.comments, 'comentário', 'comentários'),
+      carry.marks && plural(carry.marks, 'marcação', 'marcações'),
+      carry.notes && 'as anotações',
+    ].filter((part): part is string => !!part);
+    if (!parts.length) return null;
+    return (
+      <div className="notice" key={to}>
+        <ArrowRightLeft size={17} />
+        <p>
+          Dá para levar {new Intl.ListFormat('pt-BR').format(parts)} de <strong>{from}</strong> para{' '}
+          <strong>{to}</strong>. O que já existe lá não muda.
+          {carry.left > 0 &&
+            ` ${plural(carry.left, 'item fica', 'itens ficam')} de fora: a função mudou demais ou não existe na outra.`}
+        </p>
+        <button disabled={busy} onClick={() => void move(here, to)}>
+          {busy && <Spinner />} Levar para {to}
+        </button>
+      </div>
+    );
+  });
 }
 
 function Functions({ data }: { data: Comparison }) {
@@ -185,7 +237,9 @@ function Functions({ data }: { data: Comparison }) {
         <VirtualList
           items={rows}
           rowHeight={42}
-          selected={chosen ? rows.indexOf(chosen) : -1}
+          selected={rows.findIndex(
+            (row) => row.here?.id === chosen?.here?.id && row.there?.id === chosen?.there?.id,
+          )}
           label="Funções diferentes"
           onSelect={(index) => setChosen(rows[index])}
           render={(row) => (

@@ -2,11 +2,15 @@ import { CircleHelp, Play, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { bytes, count } from '../format';
 import { useApp } from '../store';
-import type { Area, Evidence, Fact, Finding, Level } from '../types';
+import type { Area, Evidence, Fact, Finding, Level, Tool } from '../types';
 import { Match } from './Rules';
 import { CopyButton, CopyPrompt, Spinner } from '../ui/common';
 
-const LEVELS: Record<Level, string> = { alto: 'Alto', atencao: 'Atenção', info: 'Informação' };
+export const LEVELS: Record<Level, string> = {
+  alto: 'Alto',
+  atencao: 'Atenção',
+  info: 'Informação',
+};
 const AREAS: Record<Area, string> = {
   code: 'Código',
   data: 'Dados',
@@ -16,14 +20,15 @@ const AREAS: Record<Area, string> = {
 };
 
 export function Summary() {
-  const { sample, go, tools, run, runningJob } = useApp();
+  const { sample, go, tools, runAll, runningJob } = useApp();
   if (!sample) return null;
   const areas = [...new Set(sample.map.map((cell) => cell.area))];
-  const tool = tools.find((item) => item.id === sample.tools[0]);
-  const done =
-    tool &&
-    (sample.outputs.includes(tool.id) || (tool.id === 'ghidra' && sample.counts.decompiled > 0));
-  const job = tool && runningJob(tool.id);
+  const recovered = sample.outputs.length > 0 || sample.counts.decompiled > 0;
+  const pending = tools.filter((item) => sample.pending.includes(item.id));
+  const ready = pending.filter((item) => item.state === 'ok');
+  const missing = pending.filter((item) => item.state !== 'ok');
+  const job = ['completa', ...sample.tools].map(runningJob).find(Boolean);
+  const names = (list: Tool[]) => list.map((item) => item.name).join(' e ');
 
   return (
     <div className="scroll">
@@ -120,26 +125,24 @@ export function Summary() {
         <section>
           <h2>Por onde seguir</h2>
           <div className="next">
-            {tool && !done && (
-              <button
-                className="primary"
-                disabled={!!job}
-                onClick={() =>
-                  tool.state === 'ok' ? void run(tool.id) : go({ page: 'configuracoes' })
-                }
-              >
-                {job ? <Spinner /> : <Play size={15} />}
-                {job
-                  ? `${tool.name} em andamento`
-                  : tool.state === 'ok'
-                    ? `Recuperar código com ${tool.name}`
-                    : `Configurar ${tool.name}`}
+            {job ? (
+              <button className="primary" onClick={() => go({ page: 'tarefas' })}>
+                <Spinner /> {job.label}
+              </button>
+            ) : (
+              ready.length > 0 && (
+                <button className="primary" onClick={() => void runAll()}>
+                  <Play size={15} /> Análise completa
+                </button>
+              )
+            )}
+            {!job && !ready.length && missing.length > 0 && (
+              <button className="primary" onClick={() => go({ page: 'configuracoes' })}>
+                Configurar {names(missing)}
               </button>
             )}
-            {done && (
-              <button className="primary" onClick={() => go({ page: 'codigo' })}>
-                Ver o código recuperado
-              </button>
+            {recovered && (
+              <button onClick={() => go({ page: 'codigo' })}>Ver o código recuperado</button>
             )}
             {sample.entry && (
               <button onClick={() => go({ page: 'codigo', id: sample.entry!, at: sample.entry! })}>
@@ -153,6 +156,13 @@ export function Summary() {
             )}
             <CopyPrompt label="Copiar resumo para IA" />
           </div>
+          {!job && ready.length > 0 && (
+            <p className="muted small">
+              A análise completa recupera o código com {names(ready)}
+              {ready.length > 1 && ', um depois do outro'}, e avisa quando terminar.
+              {missing.length > 0 && ` Falta configurar: ${names(missing)}.`}
+            </p>
+          )}
 
           {sample.yara.length > 0 && (
             <>

@@ -9,6 +9,7 @@ export type Page =
   | 'relatorio'
   | 'comparar'
   | 'regras'
+  | 'pasta'
   | 'tarefas'
   | 'erros'
   | 'configuracoes';
@@ -120,6 +121,8 @@ export type Sample = {
   outputs: string[];
   /** Ferramentas que servem para este tipo de arquivo. */
   tools: string[];
+  /** As que faltam para a análise completa. */
+  pending: string[];
   notes: string;
   patches: number;
   parent: { name: string; path: string; entry: string } | null;
@@ -297,4 +300,33 @@ export type Comparison = {
   texts: Sides;
   imports: Sides;
   permissions: Sides;
+};
+
+/** O que dá para levar de uma versão para a outra. */
+export type Carry = {
+  names: number;
+  comments: number;
+  marks: number;
+  notes: boolean;
+  left: number;
+};
+
+export type FolderRow = {
+  path: string;
+  name: string;
+  size: number;
+  kind: Kind | null;
+  kindLabel: string;
+  findings: [Level, string][];
+  yara: RuleMatch[];
+  error: string;
+};
+export type FolderScan = {
+  folder: string;
+  total: number;
+  done: number;
+  cut: boolean;
+  rules: string[];
+  problems: string[];
+  rows: FolderRow[];
 };

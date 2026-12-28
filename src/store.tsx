@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { call, pickFile, toError } from './api';
+import { call, pickFile, pickFolder, toError } from './api';
 import type {
   AppError,
   Comparison,
@@ -55,6 +55,10 @@ type App = {
   detect: () => Promise<void>;
   jobs: Job[];
   run: (tool: string, target?: string) => Promise<void>;
+  /** Roda em sequência as ferramentas que faltam na amostra aberta. */
+  runAll: () => Promise<void>;
+  /** Sem caminho, pergunta qual pasta. */
+  scanFolder: (folder?: string) => Promise<void>;
   runningJob: (tool: string) => Job | undefined;
   events: Event[];
   unread: number;
@@ -291,6 +295,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const ended = list.filter((job) => running.current.has(job.id) && !active.has(job.id));
     running.current = active;
     for (const job of ended) {
+      // Dentro de uma análise completa, o aviso é um só, no fim.
+      const whole = list.some(
+        (item) =>
+          item.tool === 'completa' &&
+          item.id < job.id &&
+          item.sample === job.sample &&
+          (!item.ended || item.ended >= job.started),
+      );
+      if (whole) continue;
       if (job.state === 'falhou') {
         addToast({ tone: 'erro', message: job.message, hint: job.label, page: 'tarefas' });
       } else {
@@ -301,16 +314,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await Promise.all([refresh(), reloadEvents()]);
     }
   }, [addToast, refresh, reloadEvents]);
-  const run = useCallback(
-    async (tool: string, target = '') => {
+  const begin = useCallback(
+    async (command: string, args: object = {}) => {
       try {
-        running.current.add(await call<number>('run', { tool, target }));
+        running.current.add(await call<number>(command, args));
         await pollJobs();
       } catch (problem) {
         fail(problem);
       }
     },
     [fail, pollJobs],
+  );
+  const run = useCallback((tool: string, target = '') => begin('run', { tool, target }), [begin]);
+  const runAll = useCallback(() => begin('runAll'), [begin]);
+  const scanFolder = useCallback(
+    async (folder?: string) => {
+      try {
+        const path = folder ?? (await pickFolder('Pasta para analisar'));
+        if (!path) return;
+        await begin('scanFolder', { path });
+        go({ page: 'pasta' });
+      } catch (problem) {
+        fail(problem);
+      }
+    },
+    [begin, fail, go],
   );
   const busy = jobs.some((job) => job.state === 'rodando');
   useEffect(() => {
@@ -402,6 +430,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       detect,
       jobs,
       run,
+      runAll,
+      scanFolder,
       runningJob,
       events,
       unread,
@@ -449,6 +479,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       detect,
       jobs,
       run,
+      runAll,
+      scanFolder,
       runningJob,
       events,
       unread,

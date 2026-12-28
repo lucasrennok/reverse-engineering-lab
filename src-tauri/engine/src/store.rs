@@ -3,7 +3,7 @@
 //! ```text
 //! dados/
 //!   settings.json
-//!   logs.jsonl, logs.txt
+//!   logs.jsonl, logs.txt, logs.antigo.txt
 //!   samples/<sha256>/project.json     nomes, comentários, anotações e alterações
 //!   samples/<sha256>/{ghidra,jadx,apktool,ilspy,itens}/   saída das ferramentas
 //! ```
@@ -19,6 +19,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_EVENTS: usize = 500;
+/// Tamanho em que logs.txt vira logs.antigo.txt e recomeça.
+const MAX_LOG: u64 = 2 * 1024 * 1024;
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -123,7 +125,11 @@ impl Store {
     pub fn log(&self, level: &str, sample: &str, error: AppError) {
         let mut events = self.events.lock().unwrap_or_else(|e| e.into_inner());
         let time = now();
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(self.dir.join("logs.txt")) {
+        let path = self.dir.join("logs.txt");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
+            let _ = fs::rename(&path, self.dir.join("logs.antigo.txt"));
+        }
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
             let when = crate::native::date(time / 1000);
             let _ = writeln!(file, "[{when}] {} {error}", level.to_uppercase());
         }
@@ -156,7 +162,9 @@ impl Store {
             Some(id) => events.retain(|e| e.id != id),
             None => {
                 events.clear();
-                let _ = fs::remove_file(self.dir.join("logs.txt"));
+                for name in ["logs.txt", "logs.antigo.txt"] {
+                    let _ = fs::remove_file(self.dir.join(name));
+                }
             }
         }
         self.save_events(&events);
@@ -169,8 +177,13 @@ impl Store {
     }
 }
 
+/// Um arquivo ilegível é guardado ao lado, para o próximo salvamento não apagar o que havia nele.
 fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    let value = serde_json::from_slice(&fs::read(path).ok()?).ok();
+    if value.is_none() {
+        let _ = fs::copy(path, path.with_extension("ilegivel.json"));
+    }
+    value
 }
 
 /// Grava em um arquivo temporário e troca, para uma queda de energia não corromper os dados.
@@ -211,4 +224,39 @@ pub fn dir_size(path: &Path) -> u64 {
             _ => 0,
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("sentinel-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Store::open(dir)
+    }
+
+    #[test]
+    fn registro_em_texto_nao_cresce_sem_limite() {
+        let store = store("registro");
+        fs::write(store.dir.join("logs.txt"), vec![b'x'; MAX_LOG as usize + 1]).unwrap();
+        store.log("erro", "", AppError::new("Teste", "novo"));
+        assert!(fs::read_to_string(store.dir.join("logs.txt")).unwrap().len() < 200);
+        assert!(store.dir.join("logs.antigo.txt").is_file());
+        store.clear_events(None);
+        assert!(!store.dir.join("logs.antigo.txt").exists());
+        fs::remove_dir_all(&store.dir).unwrap();
+    }
+
+    #[test]
+    fn projeto_ilegivel_e_guardado_antes_de_ser_substituido() {
+        let store = store("ilegivel");
+        let dir = store.sample_dir("abc");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("project.json"), "{\"notes\": \"meu trab").unwrap();
+        store.save_project(&Project { sha256: "abc".into(), ..store.project("abc") }).unwrap();
+        assert!(fs::read_to_string(dir.join("project.ilegivel.json")).unwrap().contains("meu trab"));
+        fs::remove_dir_all(&store.dir).unwrap();
+    }
 }

@@ -14,7 +14,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { call } from '../api';
 import { bytes, count, plural } from '../format';
-import { useApp, useLoad } from '../store';
+import { useApp, useKept, useLoad } from '../store';
 import type { FunctionDetail, FunctionItem, Line, Place, Target } from '../types';
 import { CodeText } from '../ui/CodeText';
 import { CopyPrompt, Editable, Empty, Spinner, Users } from '../ui/common';
@@ -114,9 +114,9 @@ export function Code() {
 
 function Functions({ place }: { place: Place }) {
   const { sample, go } = useApp();
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState('');
-  const [only, setOnly] = useState('');
+  const [query, setQuery] = useKept('codigo.filtro', '');
+  const [sort, setSort] = useKept('codigo.ordem', '');
+  const [only, setOnly] = useKept('codigo.mostrar', '');
   const { data, loading } = useLoad<{ total: number; items: FunctionItem[] }>(
     'functions',
     { query, sort, only },

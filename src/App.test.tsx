@@ -321,7 +321,15 @@ it('todas as páginas abrem e mostram o conteúdo', async () => {
     manifest: '<manifest />',
     permissions: [{ name: 'android.permission.CAMERA', sensitive: true, explain: 'Usar a câmera' }],
     components: [
-      { kind: 'Tela', name: 'app.Main', exported: true, permission: '', actions: [], links: [] },
+      {
+        kind: 'Tela',
+        name: 'app.Main',
+        exported: true,
+        permission: '',
+        actions: [],
+        links: [],
+        start: '0x401000',
+      },
     ],
     entries: [{ name: 'lib/arm64/libx.so', size: 10, packed: 5 }],
   };
@@ -369,7 +377,12 @@ it('todas as páginas abrem e mostram o conteúdo', async () => {
     await mouse.click(await within(rail).findByRole('button', { name }));
   };
 
+  // O filtro continua ao sair da página e voltar.
   await visit(/^Textos/);
+  await mouse.type(await screen.findByRole('searchbox', { name: 'Filtrar textos' }), 'http');
+  await visit(/^Resumo/);
+  await visit(/^Textos/);
+  expect(await screen.findByDisplayValue('http')).toBeTruthy();
   await mouse.click(await screen.findByRole('option', { name: /^http:\/\/exemplo\.com/ }));
   expect(await screen.findByRole('button', { name: 'confere' })).toBeTruthy();
 

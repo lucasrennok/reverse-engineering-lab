@@ -2,7 +2,7 @@ import { Binary, PencilLine, ScrollText, TextQuote } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { count } from '../format';
 import { call } from '../api';
-import { useApp, useLoad } from '../store';
+import { useApp, useKept, useLoad } from '../store';
 import type { TextDetail, TextItem } from '../types';
 import { CopyButton, Empty, Spinner, Users } from '../ui/common';
 import { VirtualList } from '../ui/VirtualList';
@@ -27,9 +27,15 @@ type Result = { total: number; counts: Record<string, number>; items: TextItem[]
 
 export function Texts() {
   const { sample, place, go, setFocus, addSnippet } = useApp();
-  const [query, setQuery] = useState(place.query ?? '');
-  const [used, setUsed] = useState(false);
-  const [category, setCategory] = useState(place.category ?? '');
+  // Um atalho que já traz filtro começa limpo; senão valem os últimos usados.
+  const linked = place.query !== undefined || place.category !== undefined;
+  const [query, setQuery] = useKept('textos.filtro', '', linked ? (place.query ?? '') : undefined);
+  const [used, setUsed] = useKept('textos.usados', false, linked ? false : undefined);
+  const [category, setCategory] = useKept(
+    'textos.tipo',
+    '',
+    linked ? (place.category ?? '') : undefined,
+  );
   const { data, loading } = useLoad<Result>('strings', { query, category, used }, query ? 150 : 0);
   const index = place.index;
   const { data: detail } = useLoad<TextDetail>(index === undefined ? null : 'string', { index });
@@ -38,10 +44,10 @@ export function Texts() {
 
   useEffect(() => {
     if (place.category !== undefined) setCategory(place.category);
-  }, [place.category]);
+  }, [place.category, setCategory]);
   useEffect(() => {
     if (place.query !== undefined) setQuery(place.query);
-  }, [place.query]);
+  }, [place.query, setQuery]);
   useEffect(() => {
     setFocus(detail?.offset ?? null);
     return () => setFocus(null);

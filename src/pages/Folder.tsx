@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { call, pickSave } from '../api';
 import { plural } from '../format';
-import { useApp, useLoad } from '../store';
+import { useApp, useKept, useLoad } from '../store';
 import { parents, rows } from '../tree';
 import type { Place } from '../types';
 import { CodeText } from '../ui/CodeText';
@@ -32,8 +32,8 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
   const draftKey = `${sample?.sha256}/${place.path ?? ''}`;
   const [draft, setDraftState] = useState<string | null>(null);
   const { data: files } = useLoad<string[]>('files', { tool });
-  const [query, setQuery] = useState('');
-  const [inside, setInside] = useState(false);
+  const [query, setQuery] = useKept(`${tool}.filtro`, '');
+  const [inside, setInside] = useKept(`${tool}.conteudo`, false);
   const { data: matches, loading } = useLoad<Match[]>(
     inside && query.trim().length > 1 ? 'grep' : null,
     { tool, query },

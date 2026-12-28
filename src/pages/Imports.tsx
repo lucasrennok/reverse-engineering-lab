@@ -1,14 +1,14 @@
 import { Plug } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { count } from '../format';
-import { useApp, useLoad } from '../store';
+import { useApp, useKept, useLoad } from '../store';
 import type { ExportItem, ImportItem, User } from '../types';
 import { Empty, Users } from '../ui/common';
 import { VirtualList } from '../ui/VirtualList';
 
 export function Imports() {
   const { sample, place, go, goAddress } = useApp();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useKept('importacoes.filtro', '');
   const [exporting, setExporting] = useState(!sample?.counts.imports);
   const { data } = useLoad<{ imports: ImportItem[]; exports: ExportItem[] }>('imports');
   const { data: users } = useLoad<User[]>(place.id && !exporting ? 'users' : null, {

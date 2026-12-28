@@ -482,6 +482,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
+const kept = new Map<string, unknown>();
+
+/** Estado de filtro que continua valendo ao sair da página e voltar, enquanto a amostra é a mesma. */
+export function useKept<T>(name: string, initial: T, override?: T) {
+  const { sample } = useApp();
+  const key = `${sample?.sha256}/${name}`;
+  const [value, setValue] = useState<T>(
+    () => override ?? (kept.has(key) ? (kept.get(key) as T) : initial),
+  );
+  useEffect(() => void kept.set(key, value), [key, value]);
+  return [value, setValue] as const;
+}
+
 /** Busca dados do motor e repete quando os argumentos ou a revisão mudam. Ignora respostas atrasadas. */
 export function useLoad<T>(command: string | null, args: object = {}, delay = 0) {
   const { revision, fail, sample } = useApp();

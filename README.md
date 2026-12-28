@@ -6,21 +6,34 @@ A ideia central é que tudo leva a tudo. Um sinal leva à importação, a import
 
 ## O que dá para fazer
 
-| Página          | Para quê                                                                                                                            |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Resumo**      | Identificação, hashes, proteções, seções, com o que foi feito e sinais que merecem atenção, com evidência                           |
-| **Código**      | Funções com assembly (x86, x64, ARM64, ARM) ou bytecode Android, em lista ou gráfico de fluxo, lado a lado com C ou Java recuperado |
-| **Textos**      | Strings ASCII, UTF-8 e UTF-16 separadas por tipo (URL, IP, registro, segredo...) e as funções que as usam                           |
-| **Importações** | APIs do Windows, do Linux ou do Android e quem chama cada uma                                                                       |
-| **Pacote**      | Manifesto, permissões e componentes do APK; abre um `.so` ou `.dex` de dentro como nova amostra                                     |
-| **Bytes**       | Hexadecimal com busca, edição e exportação de uma cópia alterada                                                                    |
-| **Comparar**    | Duas versões de um programa: funções que mudaram, instrução por instrução, textos, importações e arquivos                           |
-| **Relatório**   | Anotações e exportação em HTML, Markdown ou JSON                                                                                    |
-| **Regras**      | Editor de regras YARA com modelos, guia, conferência de erros e teste na amostra                                                    |
-| **Tarefas**     | Andamento, saída ao vivo e cancelamento das ferramentas externas                                                                    |
-| **Erros**       | O que falhou, a saída técnica completa e como resolver                                                                              |
+| Página             | Para quê                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Resumo**         | Identificação, hashes, proteções, seções, com o que foi feito e sinais que merecem atenção, com evidência                           |
+| **Código**         | Funções com assembly (x86, x64, ARM64, ARM) ou bytecode Android, em lista ou gráfico de fluxo, lado a lado com C ou Java recuperado |
+| **Textos**         | Strings ASCII, UTF-8 e UTF-16 separadas por tipo (URL, IP, registro, segredo...) e as funções que as usam                           |
+| **Importações**    | APIs do Windows, do Linux ou do Android e quem chama cada uma                                                                       |
+| **Pacote**         | Manifesto, permissões e componentes do APK; abre um `.so` ou `.dex` de dentro como nova amostra                                     |
+| **Bytes**          | Hexadecimal com busca, edição e exportação de uma cópia alterada                                                                    |
+| **Comparar**       | Duas versões de um programa: funções que mudaram, instrução por instrução, textos, importações e arquivos                           |
+| **Relatório**      | Anotações e exportação em HTML, Markdown ou JSON                                                                                    |
+| **Regras**         | Editor de regras YARA com modelos, guia, conferência de erros e teste na amostra                                                    |
+| **Analisar pasta** | Todos os arquivos de uma pasta de uma vez, com os sinais e as regras YARA que bateram em cada um                                    |
+| **Tarefas**        | Andamento, saída ao vivo e cancelamento das ferramentas externas                                                                    |
+| **Erros**          | O que falhou, a saída técnica completa e como resolver                                                                              |
 
 A faixa no topo é o arquivo inteiro, do primeiro ao último byte: a cor diz o que há em cada trecho, a altura é a entropia e o vermelho indica conteúdo compactado ou cifrado. Clique nela para ir até lá.
+
+### Análise completa
+
+O botão **Análise completa**, no Resumo, roda em sequência as ferramentas que servem para o arquivo e ainda não foram usadas: JADX e Apktool em APK, Ghidra em EXE e ELF, ILSpy em .NET. Se uma falhar, as outras continuam.
+
+### Analisar uma pasta
+
+**Analisar pasta** identifica cada arquivo, procura sinais e passa as suas regras YARA em todos, sem executar nada. Para testar uma regra, use uma pasta só com programas confiáveis: se ela bater em algum, está aberta demais. O limite é de 5.000 arquivos por vez.
+
+### Continuar o trabalho em outra versão
+
+Em **Comparar**, o app oferece levar nomes, comentários e marcações para a outra versão. Só vão os itens de funções com correspondência segura, e o que já existe no destino não muda.
 
 ### Modificar um programa
 
@@ -110,6 +123,7 @@ src-tauri/
     src/android/         APK, manifesto binário e DEX
     src/rules.rs         regras dos sinais
     src/yara.rs          regras YARA e trechos prontos
+    src/folder.rs        análise de uma pasta inteira
     src/compare.rs       comparação entre versões
     src/prompt.rs        texto pronto para colar em uma IA
     src/tools.rs         detecção e comandos das ferramentas

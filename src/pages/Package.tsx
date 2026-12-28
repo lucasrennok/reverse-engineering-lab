@@ -164,17 +164,8 @@ export function PackagePage() {
   );
 }
 
-const STARTS = ['onCreate', 'onReceive', 'onStartCommand', 'onHandleIntent', 'onBind', 'query'];
-
 function ComponentRow({ item }: { item: Component }) {
   const { go } = useApp();
-  const { data } = useLoad<{ items: { id: string; name: string; group: string }[] }>('functions', {
-    query: item.name.toLowerCase(),
-  });
-  const methods = data?.items.filter((entry) => entry.group === item.name) ?? [];
-  // Cada tipo de componente começa a rodar por um destes métodos.
-  const first =
-    STARTS.flatMap((name) => methods.filter((entry) => entry.name === name))[0] ?? methods[0];
   const open = item.exported && !item.permission;
   return (
     <li>
@@ -184,10 +175,10 @@ function ComponentRow({ item }: { item: Component }) {
         ) : (
           <Lock size={14} aria-label="Fechado" />
         )}
-        {first ? (
+        {item.start ? (
           <button
             className="link mono breakable"
-            onClick={() => go({ page: 'codigo', id: first.id })}
+            onClick={() => go({ page: 'codigo', id: item.start! })}
           >
             {item.name}
           </button>

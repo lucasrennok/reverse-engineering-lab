@@ -247,6 +247,8 @@ export type Component = {
   permission: string;
   actions: string[];
   links: string[];
+  /** Primeiro método que o Android chama neste componente. */
+  start: string | null;
 };
 export type PackageInfo = {
   id: string;

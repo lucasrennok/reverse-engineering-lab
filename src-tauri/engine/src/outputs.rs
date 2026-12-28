@@ -3,7 +3,7 @@
 use crate::error::{AppError, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
@@ -26,7 +26,7 @@ pub struct Pseudo {
     pub code: String,
 }
 
-pub type PseudoMap = HashMap<u64, Pseudo>;
+pub type PseudoMap = BTreeMap<u64, Pseudo>;
 
 /// Lê o resultado do Ghidra. As linhas mais novas substituem as antigas; linha incompleta é ignorada.
 pub fn pseudocode(path: &Path, base: u64) -> PseudoMap {
@@ -39,6 +39,20 @@ pub fn pseudocode(path: &Path, base: u64) -> PseudoMap {
         .filter_map(|line| serde_json::from_str::<Pseudo>(&line).ok())
         .map(|item| (base + item.offset, item))
         .collect()
+}
+
+/// Deixa só a versão mais nova de cada função. Sem isso, cada nova execução do Ghidra
+/// repetiria tudo, e a linha cortada por um cancelamento estragaria a seguinte.
+pub fn compact(path: &Path) -> std::io::Result<()> {
+    let mut newest = BTreeMap::new();
+    for line in String::from_utf8_lossy(&fs::read(path)?).lines() {
+        if let Ok(item) = serde_json::from_str::<Pseudo>(line) {
+            newest.insert(item.offset, line.to_string());
+        }
+    }
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, newest.into_values().map(|line| line + "\n").collect::<String>())?;
+    fs::rename(&temporary, path)
 }
 
 static LABEL: LazyLock<Regex> = LazyLock::new(|| {
@@ -216,6 +230,7 @@ pub fn newest(root: &Path, paths: &[String]) -> Option<std::time::SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn edita_desfaz_e_acha_o_metodo_no_smali() {
@@ -240,6 +255,17 @@ mod tests {
         write(&root, &backup, file, original).unwrap();
         assert!(files(&backup).is_empty());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn repetir_o_ghidra_nao_duplica_funcoes() {
+        let path = std::env::temp_dir().join(format!("sentinel-compacta-{}.jsonl", std::process::id()));
+        let line = |offset: u64, code: &str| json!({ "offset": offset, "name": "f", "code": code }).to_string();
+        let text = [line(2, "antiga"), line(1, "única"), line(2, "nova"), "{\"offset\": 3, \"na".into()].join("\n");
+        fs::write(&path, text).unwrap();
+        compact(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{}\n{}\n", line(1, "única"), line(2, "nova")));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

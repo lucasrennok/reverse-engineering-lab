@@ -28,6 +28,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use settings::Settings;
+use std::collections::HashMap;
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -183,7 +184,7 @@ impl Engine {
             "hex" => self.hex(a.offset, a.len.min(65_536)),
             "findBytes" => self.find_bytes(&a.query, a.from),
             "search" => self.search(&a.query),
-            "package" => self.with(|s| reply(&s.analysis.package)),
+            "package" => self.with(package),
             "files" => self.files(&a.tool),
             "file" => self.file(&a.tool, &a.path),
             "grep" => self.grep(&a.tool, &a.query),
@@ -1121,6 +1122,25 @@ fn folder_result(area: &str, output: &Path, outcome: Outcome, log: &str) -> Resu
     }
 }
 
+/// O pacote, com o método por onde cada componente do app começa a rodar.
+fn package(session: &Session) -> Result<Value> {
+    const STARTS: &[&str] = &["onCreate", "onReceive", "onStartCommand", "onHandleIntent", "onBind", "query"];
+    let mut value = reply(&session.analysis.package)?;
+    let mut starts: HashMap<&str, (usize, u64)> = HashMap::new();
+    for f in &session.analysis.functions {
+        let rank = STARTS.iter().position(|name| *name == f.name).unwrap_or(STARTS.len());
+        let best = starts.entry(&f.group).or_insert((rank, f.id));
+        if rank < best.0 {
+            *best = (rank, f.id);
+        }
+    }
+    for item in value["components"].as_array_mut().into_iter().flatten() {
+        let start = item["name"].as_str().and_then(|name| starts.get(name));
+        item["start"] = json!(start.map(|(_, id)| format!("0x{id:x}")));
+    }
+    Ok(value)
+}
+
 struct GhidraFiles {
     dir: PathBuf,
     result: PathBuf,
@@ -1183,6 +1203,10 @@ fn ghidra_result(files: &GhidraFiles, outcome: Outcome, log: &str) -> Result<Str
     let complete = matches!(outcome, Outcome::Finished { success: true, .. });
     let after = fs::metadata(&files.result).map_or(0, |m| m.len());
     let grew = after > files.before;
+    if grew {
+        // Se não der para reescrever, o arquivo repetido continua válido.
+        let _ = outputs::compact(&files.result);
+    }
     // O projeto só é reaproveitado quando o Ghidra o fechou direito.
     if complete && log.contains("REPORT: Save succeeded") {
         let _ = fs::write(files.dir.join("importado"), "");

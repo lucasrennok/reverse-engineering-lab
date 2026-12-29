@@ -1,8 +1,48 @@
 # Sentinel Lab
 
+[![Testes](https://github.com/lucasrennok/reverse-engineering-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lucasrennok/reverse-engineering-lab/actions/workflows/ci.yml) [![Versão](https://img.shields.io/github/v/release/lucasrennok/reverse-engineering-lab?label=vers%C3%A3o)](https://github.com/lucasrennok/reverse-engineering-lab/releases/latest)
+
 Laboratório local de engenharia reversa: abra um EXE, DLL, ELF, APK, DEX ou JAR, siga as pistas até o código e guarde o que descobriu. Funciona sem internet e nunca executa a amostra.
 
 A ideia central é que tudo leva a tudo. Um sinal leva à importação, a importação leva à função que a chama, a função mostra os textos que usa, e o texto mostra quem mais o usa. Nomes e comentários que você cria aparecem em todas as telas, no pseudocódigo e no relatório.
+
+![Página Código: assembly à esquerda e o C recuperado pelo Ghidra à direita](docs/imagens/codigo.png)
+
+## Baixar
+
+**[Baixar o instalador para Windows](https://github.com/lucasrennok/reverse-engineering-lab/releases/latest/download/Sentinel-Lab-instalador.exe)** (Windows 10 e 11, 64 bits). As versões anteriores e o que mudou em cada uma estão em [Releases](https://github.com/lucasrennok/reverse-engineering-lab/releases).
+
+O instalador ainda não tem assinatura digital, então o Windows pode avisar que não reconhece o app. Cada versão é montada pelo próprio GitHub a partir deste código e traz um `SHA256SUMS.txt` para conferir o arquivo.
+
+## Exemplo: achando a senha de um programa
+
+O alvo é o [crackme.c](docs/exemplo/crackme.c), um programa de treino compilado sem os nomes das funções.
+
+**1. O Resumo diz por onde começar.** É um programa de terminal em C que verifica se há um depurador e cita a chave de inicialização automática do Windows.
+
+![Página Resumo com a identificação, as proteções e os sinais encontrados](docs/imagens/resumo.png)
+
+**2. Em Textos, `senha-secreta` chama a atenção.** À direita aparecem as funções que usam esse texto. Um clique leva até lá.
+
+![Página Textos com o texto senha-secreta selecionado e as funções que o usam](docs/imagens/textos.png)
+
+**3. O gráfico mostra a decisão.** O programa compara o argumento com o texto usando `strcmp`. Se for igual, segue para "Acesso liberado". A senha é `senha-secreta`. Já com um nome no lugar de `sub_140001070`, a função fica fácil de achar depois.
+
+![Gráfico de fluxo da função principal, com a comparação da senha](docs/imagens/grafico.png)
+
+**4. Saiu uma versão nova?** Comparar mostra o que mudou: a função passou a exigir pelo menos oito letras e a senha agora é `senha-nova-2`. Os nomes e comentários podem ser levados para ela.
+
+![Página Comparar com as diferenças entre duas versões, instrução por instrução](docs/imagens/comparar.png)
+
+### Outros exemplos
+
+**APK:** o bytecode de um método ao lado do Java recuperado pelo JADX. **Editar no Smali** muda o app e remonta o APK.
+
+![Método onCreate de um APK em bytecode e em Java](docs/imagens/apk.png)
+
+**Pasta inteira:** cada arquivo com o tipo, os sinais e as regras YARA que bateram.
+
+![Página Analisar pasta com oito arquivos e uma regra que bateu em dois](docs/imagens/pasta.png)
 
 ## O que dá para fazer
 
@@ -70,13 +110,12 @@ Elas são arquivos `.yar` comuns, então regras de outras pessoas podem ser copi
 | `N`               | Renomear a função aberta                                     |
 | `;`               | Comentar a função ou a instrução selecionada                 |
 
-## Rodar
+## Rodar pelo código
 
 Requisitos: [Node.js 22+](https://nodejs.org), [Rust estável](https://rustup.rs) e, no Windows, [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
 
 ```sh
 npm ci
-cargo install tauri-cli --version "^2" --locked
 npm run app
 ```
 
@@ -151,3 +190,7 @@ npm run lint
 npm test
 npm run test:engine
 ```
+
+## Versões
+
+A cada push na `main`, se todos os testes passarem, o GitHub calcula a versão pelos commits, monta o instalador e publica em [Releases](https://github.com/lucasrennok/reverse-engineering-lab/releases). `feat` sobe o número do meio, `fix` e `perf` sobem o último, e `docs`, `test`, `ci` e parecidos não geram versão. Não é preciso mudar número nem criar tag à mão.

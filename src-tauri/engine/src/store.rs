@@ -10,7 +10,7 @@
 
 use crate::error::{AppError, Result};
 use crate::settings::Settings;
-use chrono::Local;
+use jiff::Zoned;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -135,7 +135,7 @@ impl Store {
             self.archive_log(&path);
         }
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let when = Local::now().format("%d/%m/%Y %H:%M:%S");
+            let when = Zoned::now().strftime("%d/%m/%Y %H:%M:%S");
             let _ = writeln!(file, "[{when}] {} {error}", level.to_uppercase());
         }
         match events.last_mut() {
@@ -156,7 +156,7 @@ impl Store {
     }
 
     fn archive_log(&self, path: &Path) {
-        let name = Local::now().format("logs_%d_%m_%Y_%H_%M").to_string();
+        let name = Zoned::now().strftime("logs_%d_%m_%Y_%H_%M").to_string();
         // Dois no mesmo minuto: o segundo ganha um número em vez de apagar o primeiro.
         let free = (1..)
             .map(|n| self.dir.join(if n == 1 { format!("{name}.txt") } else { format!("{name}_{n}.txt") }))
@@ -285,7 +285,7 @@ mod tests {
         assert!(fs::read_to_string(store.dir.join("logs.txt")).unwrap().len() < 200);
         let archives = store.archives();
         assert_eq!(archives.len(), 2, "{archives:?}");
-        let year = Local::now().format("_%Y_").to_string();
+        let year = Zoned::now().strftime("_%Y_").to_string();
         assert!(archives.iter().all(|path| path.to_string_lossy().contains(&year)));
         (0..MAX_ARCHIVES).for_each(|_| fill());
         assert_eq!(store.archives().len(), MAX_ARCHIVES);

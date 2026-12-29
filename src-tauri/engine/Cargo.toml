@@ -8,13 +8,13 @@ publish = false
 
 [dependencies]
 boreal = { version = "1.4", default-features = false, features = ["hash", "object"] }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cpp_demangle = "0.6"
 memchr = "2"
 getrandom = "0.4"
 flate2 = "1"
 goblin = "0.10"
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "instr_info", "intel"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 md-5 = "0.10"
 msvc-demangler = "0.11"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }

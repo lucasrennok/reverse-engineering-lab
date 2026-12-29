@@ -1,0 +1,55 @@
+name: release
+# Chamado pelo ci.yml depois que todos os testes passam na main.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs: { version: '${{ steps.version.outputs.version }}' }
+    steps:
+      # A versão sai dos commits desde a última tag, então precisa do histórico inteiro.
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: version
+        run: node scripts/release.mjs notas.md
+      - uses: actions/upload-artifact@v4
+        with: { name: notas, path: notas.md, if-no-files-found: error }
+  windows:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    env: { SENTINEL_VERSION: '${{ needs.version.outputs.version }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      # O tauri.conf.json lê a versão do package.json.
+      - run: npm pkg set "version=$SENTINEL_VERSION"
+      - run: npx tauri build --bundles nsis -- --locked
+      - run: cp src-tauri/target/release/bundle/nsis/*-setup.exe Sentinel-Lab-instalador.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: instalador, path: Sentinel-Lab-instalador.exe, if-no-files-found: error }
+  # Só este job pode escrever no repositório, e ele não roda código das dependências.
+  publish:
+    needs: [version, windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: '${{ github.token }}'
+      GH_REPO: '${{ github.repository }}'
+      VERSION: '${{ needs.version.outputs.version }}'
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - run: sha256sum Sentinel-Lab-instalador.exe > SHA256SUMS.txt
+      - run: |
+          gh release create "v$VERSION" Sentinel-Lab-instalador.exe SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "Sentinel Lab $VERSION" --notes-file notas.md

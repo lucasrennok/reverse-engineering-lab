@@ -2913,6 +2913,7 @@ dependencies = [
  "boreal",
  "chrono",
  "cpp_demangle",
+ "flate2",
  "getrandom 0.4.4",
  "goblin",
  "iced-x86",

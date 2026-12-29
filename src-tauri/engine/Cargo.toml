@@ -12,6 +12,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cpp_demangle = "0.6"
 memchr = "2"
 getrandom = "0.4"
+flate2 = "1"
 goblin = "0.10"
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "instr_info", "intel"] }
 md-5 = "0.10"

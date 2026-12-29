@@ -179,7 +179,7 @@ impl Engine {
         match command {
             "start" => Ok(json!({
                 "settings": self.settings(), "defaults": Settings::default(), "dataDir": self.store.dir.display().to_string(),
-                "version": env!("CARGO_PKG_VERSION"), "recents": self.recents(), "current": self.current(),
+                "version": option_env!("SENTINEL_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")), "recents": self.recents(), "current": self.current(),
             })),
             "recents" => Ok(self.recents()),
             "open" => self.open(Path::new(&a.path), None),

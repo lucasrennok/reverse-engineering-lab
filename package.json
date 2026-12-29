@@ -4,8 +4,8 @@
   "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "app": "cargo tauri dev",
-    "app:build": "cargo tauri build",
+    "app": "tauri dev",
+    "app:build": "tauri build",
     "dev": "vite --host 127.0.0.1",
     "bridge": "cargo run --release --manifest-path src-tauri/Cargo.toml -p sentinel-engine --example bridge",
     "build": "tsc -b && vite build",
@@ -31,6 +31,7 @@
     "@commitlint/cli": "^19.6.1",
     "@commitlint/config-conventional": "^19.6.0",
     "@eslint/js": "^9.17.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/react": "^18.3.18",

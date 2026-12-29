@@ -15,6 +15,7 @@ A ideia central é que tudo leva a tudo. Um sinal leva à importação, a import
 | **Pacote**         | Manifesto, permissões e componentes do APK; abre um `.so` ou `.dex` de dentro como nova amostra                                     |
 | **Bytes**          | Hexadecimal com busca, edição e exportação de uma cópia alterada                                                                    |
 | **Comparar**       | Duas versões de um programa: funções que mudaram, instrução por instrução, textos, importações e arquivos                           |
+| **Alterações**     | Tudo o que você mudou no executável ou no APK, com antes e depois, para desfazer item por item                                      |
 | **Relatório**      | Anotações e exportação em HTML, Markdown ou JSON                                                                                    |
 | **Regras**         | Editor de regras YARA com modelos, guia, conferência de erros e teste na amostra                                                    |
 | **Analisar pasta** | Todos os arquivos de uma pasta de uma vez, com os sinais e as regras YARA que bateram em cada um                                    |
@@ -34,6 +35,14 @@ O botão **Análise completa**, no Resumo, roda em sequência as ferramentas que
 ### Continuar o trabalho em outra versão
 
 Em **Comparar**, o app oferece levar nomes, comentários e marcações para a outra versão. Só vão os itens de funções com correspondência segura, e o que já existe no destino não muda.
+
+### Dar nome às funções
+
+Em **Código > Sugerir nomes**, o app propõe nomes para as funções que não têm um, a partir dos textos e das APIs que elas usam, e mostra o motivo de cada um. Nada muda até você aceitar, e uma sugestão recusada não volta.
+
+### Programas em Python (PyInstaller)
+
+O app reconhece executáveis feitos com o PyInstaller e separa os módulos sem ferramenta externa e sem executar nada. O executável não guarda o código-fonte, só as instruções compiladas: é isso que aparece, agrupado pela linha original, para Python 3.8 a 3.14. O botão **Copiar para a IA reescrever em Python** monta o pedido para recuperar um código parecido com o original. A pasta `pyc` tem os módulos prontos para um descompilador. Módulos cifrados pelo autor não são lidos.
 
 ### Modificar um programa
 
@@ -121,7 +130,10 @@ src-tauri/
     src/analyze.rs       identifica o arquivo e monta a análise
     src/native/          PE, ELF, funções, referências e desmontagem
     src/android/         APK, manifesto binário e DEX
+    src/python/          pacote do PyInstaller e listagem dos módulos
     src/rules.rs         regras dos sinais
+    src/suggest.rs       nomes sugeridos para as funções
+    src/changes.rs       lista de alterações feitas na amostra
     src/yara.rs          regras YARA e trechos prontos
     src/folder.rs        análise de uma pasta inteira
     src/compare.rs       comparação entre versões

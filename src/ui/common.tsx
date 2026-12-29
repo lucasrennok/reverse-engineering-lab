@@ -154,10 +154,13 @@ export function SavePatched() {
 export function CopyPrompt({
   id = '',
   deep = false,
+  path,
   label,
 }: {
   id?: string;
   deep?: boolean;
+  /** Módulo Python extraído, em vez de uma função. */
+  path?: string;
   label: string;
 }) {
   const { notify, fail } = useApp();
@@ -165,7 +168,9 @@ export function CopyPrompt({
   async function copy() {
     setBusy(true);
     try {
-      const text = await call<string>('prompt', { id, on: deep });
+      const text = path
+        ? await call<string>('promptFile', { path })
+        : await call<string>('prompt', { id, on: deep });
       await navigator.clipboard.writeText(text);
       notify(`Copiado, ${count(text.length)} letras. Agora é só colar na IA.`);
     } catch (problem) {

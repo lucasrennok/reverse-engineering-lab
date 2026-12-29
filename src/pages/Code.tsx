@@ -9,6 +9,7 @@ import {
   Play,
   RefreshCw,
   ScrollText,
+  Tags,
   Workflow,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -21,11 +22,13 @@ import { CopyPrompt, Editable, Empty, Spinner, Users } from '../ui/common';
 import { Graph } from '../ui/Graph';
 import { VirtualList } from '../ui/VirtualList';
 import { Folder } from './Folder';
+import { Names } from './Names';
 
 const NAMES: Record<string, string> = {
   jadx: 'Java (JADX)',
   apktool: 'Smali e recursos (Apktool)',
   ilspy: 'C# (ILSpy)',
+  python: 'Python (PyInstaller)',
 };
 
 /** Código da amostra: funções do próprio arquivo e pastas recuperadas pelas ferramentas. */
@@ -47,13 +50,15 @@ export function Code() {
   }
   const hasFunctions = sample.counts.functions > 0;
   const folder = place.tool && sample.outputs.includes(place.tool) ? place.tool : '';
+  const naming = place.tool === 'nomes' && hasFunctions;
+  const extracting = runningJob('python');
   const view = folder || (hasFunctions ? '' : (sample.outputs[0] ?? ''));
 
   return (
     <div className="stack">
       <div className="toolbar tabs">
         {hasFunctions && (
-          <button className={view ? '' : 'active'} onClick={() => go({ page: 'codigo' })}>
+          <button className={view || naming ? '' : 'active'} onClick={() => go({ page: 'codigo' })}>
             Funções
           </button>
         )}
@@ -66,7 +71,27 @@ export function Code() {
             {NAMES[tool]}
           </button>
         ))}
+        {hasFunctions && !sample.python && (
+          <button
+            className={naming ? 'active' : ''}
+            onClick={() => go({ page: 'codigo', tool: 'nomes' })}
+          >
+            <Tags size={14} /> Sugerir nomes
+          </button>
+        )}
         <span className="spacer" />
+        {sample.python && (
+          <button disabled={!!extracting} onClick={() => void run('python')}>
+            {extracting ? (
+              <Spinner />
+            ) : sample.outputs.includes('python') ? (
+              <RefreshCw size={14} />
+            ) : (
+              <Play size={14} />
+            )}
+            {sample.outputs.includes('python') ? 'Extrair o Python de novo' : 'Extrair o Python'}
+          </button>
+        )}
         {sample.tools.map((id) => {
           const tool = tools.find((item) => item.id === id);
           const job = runningJob(id);
@@ -95,7 +120,9 @@ export function Code() {
           );
         })}
       </div>
-      {view ? (
+      {naming ? (
+        <Names />
+      ) : view ? (
         <Folder key={view} tool={view} place={place} />
       ) : hasFunctions ? (
         <Functions place={place} />

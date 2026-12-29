@@ -72,6 +72,7 @@ const sample: Sample = {
   outputs: [],
   tools: ['ghidra'],
   pending: ['ghidra'],
+  python: null,
   notes: '',
   patches: 0,
   parent: null,
@@ -581,4 +582,79 @@ it('analisa uma pasta e filtra pela regra', async () => {
   expect(sent('open')).toContainEqual({ path: '/p/a.exe' });
   await mouse.click(await screen.findByRole('button', { name: 'Análise completa' }));
   expect(sent('runAll')).toHaveLength(1);
+});
+
+it('aceita e recusa sugestões de nome', async () => {
+  const mouse = userEvent.setup();
+  answers.suggestions = {
+    refused: 0,
+    items: [
+      {
+        id: '0x401000',
+        name: 'sub_401000',
+        group: '.text',
+        suggestion: 'le_config',
+        reason: 'O texto começa com esse nome',
+        level: 'forte',
+      },
+      {
+        id: '0x401100',
+        name: 'sub_401100',
+        group: '.text',
+        suggestion: 'usa_Sleep',
+        reason: 'Usa Sleep',
+        level: 'fraca',
+      },
+    ],
+  };
+  answers.acceptNames = answers.refuseName = { patches: 0 };
+  answers.start = { ...(answers.start as object), current: sample };
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  await mouse.click(await screen.findByRole('button', { name: /^Código/ }));
+  await mouse.click(await screen.findByRole('button', { name: /Sugerir nomes/ }));
+  await mouse.click(await screen.findByRole('button', { name: 'Aceitar le_config' }));
+  expect(sent('acceptNames')).toEqual([[['0x401000', 'le_config']]]);
+  await mouse.click(await screen.findByRole('button', { name: 'Recusar usa_Sleep' }));
+  expect(sent('refuseName')).toEqual([{ id: '0x401100', on: true }]);
+});
+
+it('desfaz uma alteração sem mexer nas outras', async () => {
+  const mouse = userEvent.setup();
+  const edited = { ...sample, patches: 3 };
+  answers.start = { ...(answers.start as object), current: edited };
+  answers.summary = edited;
+  answers.undoPatches = { patches: 1 };
+  answers.changes = [
+    {
+      kind: 'codigo',
+      offset: 512,
+      len: 2,
+      before: 'je 0x401010',
+      after: 'jne 0x401010',
+      place: 'confere em 0x401000',
+      go: { page: 'codigo', id: '0x401000', at: '0x401000' },
+    },
+    {
+      kind: 'texto',
+      offset: 900,
+      len: 5,
+      before: 'senha',
+      after: 'outra',
+      place: 'posição 0x384',
+      go: { page: 'textos', index: 0 },
+    },
+  ];
+  render(
+    <AppProvider>
+      <App />
+    </AppProvider>,
+  );
+  await mouse.click(await screen.findByRole('button', { name: /^Alterações/ }));
+  expect(await screen.findByText('jne 0x401010')).toBeTruthy();
+  await mouse.click(screen.getByRole('button', { name: 'Desfazer posição 0x384' }));
+  expect(sent('undoPatches')).toEqual([{ offset: 900, len: 5 }]);
 });

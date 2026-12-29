@@ -365,6 +365,7 @@ kbd {
 }
 .top {
   grid-area: top;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -800,6 +801,47 @@ kbd {
 }
 .stack > progress {
   flex: none;
+}
+
+.name-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  height: 100%;
+}
+.name-row .value > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.changes {
+  padding: 0;
+  list-style: none;
+}
+.changes > li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.changes-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.before-after {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+.before-after pre {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Início e resumo */

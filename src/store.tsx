@@ -569,4 +569,5 @@ export const SAMPLE_PAGES: Page[] = [
   'pacote',
   'relatorio',
   'comparar',
+  'alteracoes',
 ];

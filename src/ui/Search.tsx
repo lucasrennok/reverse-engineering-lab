@@ -15,6 +15,7 @@ export const PAGES: { page: Page; name: string; words: string }[] = [
   { page: 'pacote', name: 'Pacote', words: 'apk manifesto permissões arquivos zip' },
   { page: 'relatorio', name: 'Relatório', words: 'anotações exportar' },
   { page: 'comparar', name: 'Comparar', words: 'versões diferença diff' },
+  { page: 'alteracoes', name: 'Alterações', words: 'desfazer patch mudanças modificar' },
   { page: 'regras', name: 'Regras', words: 'yara identificar assinatura modelo' },
   { page: 'pasta', name: 'Analisar pasta', words: 'varredura lote yara vários arquivos' },
   { page: 'tarefas', name: 'Tarefas', words: 'ghidra jadx andamento cancelar' },

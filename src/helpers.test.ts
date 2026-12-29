@@ -26,7 +26,7 @@ describe('cores do código', () => {
       ' * continuação de comentário',
     ];
     for (const line of lines) {
-      for (const kind of ['code', 'xml', 'smali'] as const) {
+      for (const kind of ['code', 'xml', 'smali', 'pyasm'] as const) {
         expect(
           highlight(line, kind)
             .map((token) => token.text)

@@ -17,7 +17,7 @@ import { parents, rows } from '../tree';
 import type { Place } from '../types';
 import { CodeText } from '../ui/CodeText';
 import { Editor } from '../ui/Editor';
-import { Empty, Spinner } from '../ui/common';
+import { CopyPrompt, Empty, Spinner } from '../ui/common';
 import { VirtualList } from '../ui/VirtualList';
 
 /** Edições ainda não salvas, por amostra e arquivo. */
@@ -40,7 +40,9 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
     300,
   );
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const path = place.tool === tool ? place.path : undefined;
+  // No Python, começa pelo que o autor escreveu.
+  const first = tool === 'python' ? files?.find((item) => item.startsWith('programa/')) : undefined;
+  const path = (place.tool === tool ? place.path : undefined) ?? first;
   const { data: file, loading: reading } = useLoad<{
     path: string;
     text: string;
@@ -264,6 +266,9 @@ export function Folder({ tool, place }: { tool: string; place: Place }) {
               <button onClick={() => void undo()}>
                 <Undo2 size={14} /> Voltar ao original
               </button>
+            )}
+            {path.endsWith('.pyasm') && (
+              <CopyPrompt path={path} label="Copiar para a IA reescrever em Python" />
             )}
             <button
               onClick={() =>

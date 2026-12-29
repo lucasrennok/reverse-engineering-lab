@@ -8,6 +8,7 @@ export type Page =
   | 'pacote'
   | 'relatorio'
   | 'comparar'
+  | 'alteracoes'
   | 'regras'
   | 'pasta'
   | 'tarefas'
@@ -121,6 +122,8 @@ export type Sample = {
   outputs: string[];
   /** Ferramentas que servem para este tipo de arquivo. */
   tools: string[];
+  /** Versão do Python, quando o executável foi feito com o PyInstaller. */
+  python: string | null;
   /** As que faltam para a análise completa. */
   pending: string[];
   notes: string;
@@ -329,4 +332,24 @@ export type FolderScan = {
   rules: string[];
   problems: string[];
   rows: FolderRow[];
+};
+
+export type Change = {
+  kind: 'codigo' | 'texto' | 'bytes' | 'arquivo';
+  offset?: number;
+  len?: number;
+  path?: string;
+  before: string;
+  after: string;
+  place: string;
+  go: Place;
+};
+
+export type Suggestion = {
+  id: string;
+  name: string;
+  group: string;
+  suggestion: string;
+  reason: string;
+  level: 'forte' | 'media' | 'fraca';
 };

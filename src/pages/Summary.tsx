@@ -27,7 +27,8 @@ export function Summary() {
   const pending = tools.filter((item) => sample.pending.includes(item.id));
   const ready = pending.filter((item) => item.state === 'ok');
   const missing = pending.filter((item) => item.state !== 'ok');
-  const job = ['completa', ...sample.tools].map(runningJob).find(Boolean);
+  const job = ['completa', 'python', ...sample.tools].map(runningJob).find(Boolean);
+  const python = sample.pending.includes('python');
   const names = (list: Tool[]) => list.map((item) => item.name).join(' e ');
 
   return (
@@ -130,9 +131,9 @@ export function Summary() {
                 <Spinner /> {job.label}
               </button>
             ) : (
-              ready.length > 0 && (
+              (python || ready.length > 0) && (
                 <button className="primary" onClick={() => void runAll()}>
-                  <Play size={15} /> Análise completa
+                  <Play size={15} /> {python ? 'Extrair o código Python' : 'Análise completa'}
                 </button>
               )
             )}
@@ -142,7 +143,13 @@ export function Summary() {
               </button>
             )}
             {recovered && (
-              <button onClick={() => go({ page: 'codigo' })}>Ver o código recuperado</button>
+              <button
+                onClick={() =>
+                  go({ page: 'codigo', tool: sample.outputs.find((id) => id === 'python') })
+                }
+              >
+                Ver o código recuperado
+              </button>
             )}
             {sample.entry && (
               <button onClick={() => go({ page: 'codigo', id: sample.entry!, at: sample.entry! })}>
@@ -156,6 +163,12 @@ export function Summary() {
             )}
             <CopyPrompt label="Copiar resumo para IA" />
           </div>
+          {!job && python && (
+            <p className="muted small">
+              Este programa foi escrito em Python {sample.python}. O app separa os módulos dele e
+              mostra as instruções de cada um. Não precisa de ferramenta externa.
+            </p>
+          )}
           {!job && ready.length > 0 && (
             <p className="muted small">
               A análise completa recupera o código com {names(ready)}

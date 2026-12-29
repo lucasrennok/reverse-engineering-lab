@@ -15,6 +15,7 @@ import {
   House,
   ListChecks,
   Package,
+  PencilLine,
   Plug,
   ScrollText,
   Search as SearchIcon,
@@ -34,6 +35,7 @@ import { FileMap } from './ui/FileMap';
 import { Search } from './ui/Search';
 import { Batch } from './pages/Batch';
 import { Bytes } from './pages/Bytes';
+import { Changes } from './pages/Changes';
 import { Code } from './pages/Code';
 import { Compare } from './pages/Compare';
 import { Errors } from './pages/Errors';
@@ -57,6 +59,7 @@ const SAMPLE_NAV: Entry[] = [
   { page: 'pacote', name: 'Pacote', icon: Package, badge: (s) => s.counts.entries },
   { page: 'bytes', name: 'Bytes', icon: Binary },
   { page: 'comparar', name: 'Comparar', icon: GitCompareArrows },
+  { page: 'alteracoes', name: 'Alterações', icon: PencilLine },
   { page: 'relatorio', name: 'Relatório', icon: FileText },
 ];
 
@@ -65,6 +68,7 @@ export function useful(entry: Page, sample: Sample): boolean {
   if (entry === 'pacote') return sample.counts.entries > 0;
   if (entry === 'importacoes') return sample.counts.imports + sample.counts.exports > 0;
   if (entry === 'codigo') return sample.counts.functions > 0 || sample.tools.length > 0;
+  if (entry === 'alteracoes') return sample.patches + sample.edits.length > 0;
   return true;
 }
 
@@ -265,6 +269,7 @@ export default function App() {
             {page === 'pacote' && <PackagePage />}
             {page === 'relatorio' && <Report />}
             {page === 'comparar' && <Compare />}
+            {page === 'alteracoes' && <Changes />}
             {page === 'pasta' && <Batch />}
             {page === 'regras' && <Rules />}
             {page === 'tarefas' && <Tasks />}

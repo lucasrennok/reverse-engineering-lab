@@ -372,3 +372,115 @@ fn pasta_inteira_mostra_quais_arquivos_batem() {
     assert!(lab.call("folderRows", json!({ "index": 3 }))["rows"].as_array().unwrap().is_empty());
     assert!(lab.engine.call("scanFolder", json!({ "path": lab.dir.join("nada") })).is_err());
 }
+
+/// Trecho do formato do PyInstaller: conteúdo, índice e a marca no fim.
+fn pacote_python(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+    let (mut body, mut index) = (Vec::new(), Vec::new());
+    for (name, kind, data) in entries {
+        let size = 18 + name.len() + 1;
+        for value in [size, body.len(), data.len(), data.len()] {
+            index.extend((value as u32).to_be_bytes());
+        }
+        index.extend([0, *kind]);
+        index.extend(name.as_bytes());
+        index.push(0);
+        body.extend(*data);
+    }
+    let total = body.len() + index.len() + 88;
+    let mut cookie = b"MEI\x0c\x0b\x0a\x0b\x0e".to_vec();
+    for value in [total, body.len(), index.len(), 312] {
+        cookie.extend((value as u32).to_be_bytes());
+    }
+    cookie.resize(88, 0);
+    [body, index, cookie].concat()
+}
+
+#[test]
+fn programa_python_sai_do_executavel() {
+    // print('oi') compilado pelo Python 3.12
+    let code = "630000000000000000000000000300000000000000f3140000009700020065006400ab01000000000000010079012902da026f694e2901da057072696e74a900f300000000fa04612e7079da083c6d6f64756c653e720600000001000000730c000000f003010101d900058064850b7204000000";
+    let code: Vec<u8> = (0..code.len() / 2).map(|i| u8::from_str_radix(&code[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    let code = code.as_slice();
+    let lab = Lab::new("python");
+    let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+    bytes.extend(pacote_python(&[
+        ("pyi_rth_x", b's', code),
+        ("principal", b's', code),
+        ("../../fora.txt", b'x', b"dados"),
+        ("quebrado", b's', b"\xff\xff"),
+    ]));
+    let sample = open(&lab, &lab.write("feito.bin", &bytes));
+    assert_eq!((&sample["python"], &sample["pending"]), (&json!("3.12"), &json!(["python"])));
+
+    lab.call("runAll", json!({}));
+    for _ in 0..200 {
+        if lab.call("jobs", json!({})).as_array().unwrap().iter().all(|job| job["state"] != "rodando") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let files = lab.call("files", json!({ "tool": "python" }));
+    let expected =
+        ["arquivos/fora.txt", "programa/principal.pyasm", "pyc/principal.pyc", "pyc/pyi_rth_x.pyc", "pyc/quebrado.pyc"];
+    assert_eq!(files, json!(expected), "{}", lab.call("jobs", json!({})));
+    let path = json!({ "tool": "python", "path": "programa/principal.pyasm" });
+    let text = lab.call("file", path)["text"].as_str().unwrap().to_string();
+    assert!(text.contains("LOAD_CONST                 'oi'"), "{text}");
+    let prompt = lab.call("promptFile", json!({ "path": "programa/principal.pyasm" }));
+    assert!(prompt.as_str().unwrap().contains("'oi'"));
+    assert_eq!(lab.call("summary", json!({}))["pending"], json!([]));
+}
+
+#[test]
+fn alteracoes_sao_desfeitas_uma_a_uma() {
+    black_box(analisa_alguma_coisa(black_box(5)));
+    let lab = Lab::new("alteracoes");
+    open(&lab, &std::env::current_exe().unwrap());
+    let id = lab.call("functions", json!({ "query": "analisa_alguma_coisa" }))["items"][0]["id"].clone();
+    let lines = lab.call("function", json!({ "id": id }))["lines"].clone();
+    lab.call("patchCode", json!({ "id": lines[1]["at"], "action": "nop" }));
+    lab.call("patchCode", json!({ "id": lines[2]["at"], "action": "nop" }));
+    lab.call("patchBytes", json!({ "offset": 9, "hex": "7f 7f" }));
+    let changes = lab.call("changes", json!({}));
+    let kinds: Vec<&str> = changes.as_array().unwrap().iter().map(|c| c["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["bytes", "codigo", "codigo"], "{changes}");
+    let before = format!("{} {}", lines[1]["op"].as_str().unwrap(), lines[1]["args"].as_str().unwrap());
+    assert_eq!(changes[1]["before"], before.trim_end());
+    assert!(changes[1]["after"].as_str().unwrap().starts_with("nop"));
+
+    lab.call("undoPatches", json!({ "offset": changes[1]["offset"], "len": changes[1]["len"] }));
+    let left = lab.call("changes", json!({}));
+    assert_eq!(left.as_array().unwrap().len(), 2, "só o item escolhido volta");
+    assert_eq!(left[1]["offset"], changes[2]["offset"]);
+}
+
+#[test]
+fn sugestao_recusada_nao_volta() {
+    let lab = Lab::new("sugestoes");
+    // Sem a tabela de símbolos, as funções ficam sem nome, como em um programa publicado.
+    let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+    if bytes.starts_with(b"\x7fELF") {
+        let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+        let count = usize::from(u16::from_le_bytes([bytes[60], bytes[61]]));
+        for section in 0..count {
+            let at = table + section * 64 + 4;
+            if bytes[at..at + 4] == [2, 0, 0, 0] {
+                bytes[at..at + 4].copy_from_slice(&[1, 0, 0, 0]);
+            }
+        }
+    }
+    open(&lab, &lab.write("sem-nomes.bin", &bytes));
+    let list = lab.call("suggestions", json!({}));
+    let items = list["items"].as_array().unwrap();
+    assert!(items.len() > 2, "{}", items.len());
+    let (first, second) = (&items[0], &items[1]);
+    lab.call("acceptNames", json!([[first["id"], first["suggestion"]]]));
+    lab.call("refuseName", json!({ "id": second["id"], "on": true }));
+    let after = lab.call("suggestions", json!({}));
+    assert_eq!(after["refused"], 1);
+    assert!(after["items"].as_array().unwrap().iter().all(|i| i["id"] != first["id"] && i["id"] != second["id"]));
+    assert_eq!(lab.call("function", json!({ "id": first["id"] }))["name"], first["suggestion"]);
+    lab.call("refuseName", json!({ "on": false }));
+    let back = lab.call("suggestions", json!({}));
+    assert!(back["items"].as_array().unwrap().iter().any(|i| i["id"] == second["id"]));
+}

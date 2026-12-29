@@ -151,12 +151,21 @@ pub fn evaluate(a: &Analysis) -> Vec<Finding> {
         _ => {}
     }
     constants(a, &mut out);
+    if a.python.is_some() {
+        out.push(finding(
+            "Programa em Python dentro do executável",
+            "info",
+            "Empacotamento",
+            "As funções e os textos deste arquivo são do carregador do PyInstaller, igual em todo programa feito assim. Extraia o Python para ver o que o autor escreveu.",
+            Vec::new(),
+        ));
+    }
     out.sort_by_key(|f| ["alto", "atencao", "info"].iter().position(|l| *l == f.level));
     out
 }
 
 /// "CreateFileW" e "CreateFileA" são a mesma API com texto diferente.
-fn base_name(name: &str) -> &str {
+pub fn base_name(name: &str) -> &str {
     let bytes = name.as_bytes();
     match bytes {
         [.., before, b'A' | b'W'] if before.is_ascii_lowercase() || before.is_ascii_digit() => &name[..name.len() - 1],

@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 /// Cabe com folga no que as IAs aceitam em uma mensagem.
 const MAX_CHARS: usize = 48_000;
+/// Uma listagem ocupa bem mais que o código que a gerou.
+const MAX_PYTHON: usize = 120_000;
 const MAX_ASSEMBLY: usize = 260;
 const MAX_JAVA_LINES: usize = 420;
 
@@ -150,6 +152,18 @@ pub fn summary(view: &View, yara: &[Value]) -> String {
          3. As cinco próximas verificações que mais ajudariam, dizendo que função, texto ou importação abrir.\n\
          4. O que esta análise não consegue responder.\n\n{RULES}\n\n<amostra>\n{}\n</amostra>\n",
         clean(&cut(&report::markdown(view, yara), MAX_CHARS))
+    )
+}
+
+/// Módulo de um executável feito com PyInstaller, a partir da listagem das instruções.
+pub fn python(listing: &str) -> String {
+    format!(
+        "Estou estudando um programa em Python por engenharia reversa. Só tenho as instruções compiladas dele, no estilo do módulo dis, agrupadas pela linha do arquivo original. Responda em português:\n\
+         1. Reescreva o módulo em Python legível, com os mesmos nomes, na mesma ordem e com o mesmo comportamento.\n\
+         2. Marque com um comentário cada trecho em que você não tem certeza.\n\
+         3. Explique em até cinco frases o que o módulo faz.\n\
+         4. O que merece atenção em uma auditoria de segurança e por quê, incluindo a explicação inocente mais provável.\n\n{RULES}\n\n<amostra>\n{}\n</amostra>\n",
+        clean(&cut(listing, MAX_PYTHON))
     )
 }
 

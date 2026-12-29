@@ -14,7 +14,7 @@ const MAX_FILES: usize = 60_000;
 const MAX_TEXT: u64 = 3 * 1024 * 1024;
 
 /// Ferramentas cuja saída é uma pasta de arquivos.
-pub const FOLDERS: &[&str] = &["jadx", "apktool", "ilspy"];
+pub const FOLDERS: &[&str] = &["jadx", "apktool", "ilspy", "python"];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Pseudo {

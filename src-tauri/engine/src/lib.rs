@@ -4,6 +4,7 @@
 pub mod analyze;
 pub mod android;
 mod bytes;
+mod changes;
 mod compare;
 pub mod error;
 mod folder;
@@ -12,11 +13,13 @@ pub mod model;
 pub mod native;
 pub mod outputs;
 mod prompt;
+pub mod python;
 pub mod report;
 mod rules;
 pub mod settings;
 pub mod store;
 mod strings;
+mod suggest;
 pub mod tools;
 pub mod view;
 mod yara;
@@ -169,6 +172,7 @@ impl Engine {
         match command {
             "saveSettings" => return self.save_settings(args(value)?),
             "addPatches" => return self.add_patches(args(value)?),
+            "acceptNames" => return self.accept_names(args(value)?),
             _ => {}
         }
         let a: Args = args(value)?;
@@ -213,6 +217,19 @@ impl Engine {
                     p.marks.remove(&a.id);
                 }
             }),
+            "suggestions" => {
+                self.with(|s| Ok(json!({ "items": suggest::list(&s.view()), "refused": s.project.refused.len() })))
+            }
+            // Sem `on`, volta a sugerir para todas as recusadas.
+            "refuseName" => self.edit(|p| {
+                if a.on {
+                    p.refused.insert(a.id.clone());
+                } else {
+                    p.refused.clear();
+                }
+            }),
+            "changes" => self.changes(),
+            "promptFile" => self.prompt_file(&a.path),
             "notes" => self.edit(|p| p.notes.clone_from(&a.text)),
             "patchCode" => self.patch_code(&a.id, &a.action),
             "patchBytes" => self.patch_bytes(a.offset, &a.hex),
@@ -289,6 +306,17 @@ impl Engine {
         change(&mut session.project);
         self.store.save_project(&session.project)?;
         Ok(json!({ "patches": session.project.patches.len() }))
+    }
+
+    /// Aceita sugestões de nome. Quem já ganhou um nome nesse meio tempo não muda.
+    fn accept_names(&self, list: Vec<(String, String)>) -> Result<Value> {
+        self.edit(|p| {
+            for (id, name) in list {
+                if !p.names.contains_key(&id) {
+                    put(&mut p.names, &id, &name);
+                }
+            }
+        })
     }
 
     fn open(&self, path: &Path, parent: Option<Parent>) -> Result<Value> {
@@ -382,6 +410,7 @@ impl Engine {
             "edits": self.edits(&a.sha256), "rebuilt": self.rebuilt(&a.sha256),
             "yara": s.yara, "canGraph": !a.native.as_ref().is_some_and(|n| matches!(n.arch, Arch::Arm | Arch::Unsupported)),
             "outputs": self.output_folders(&a.sha256),
+            "python": a.python.map(|p| p.version()),
             "tools": tools_for(a.kind), "pending": self.pending(a), "notes": s.project.notes, "patches": s.project.patches.len(), "parent": s.project.parent,
         })
     }
@@ -593,6 +622,18 @@ impl Engine {
         // O zero encerra o texto em C e C++; o resto do espaço fica vazio.
         bytes.resize(room, 0);
         self.write_patch(offset, &bytes)
+    }
+
+    /// Tudo o que foi mudado, no executável ou nos arquivos extraídos do APK.
+    fn changes(&self) -> Result<Value> {
+        let (mut items, sha256) = self.with(|s| {
+            let items: Vec<Value> = changes::list(&s.view()).into_iter().map(|item| json!(item)).collect();
+            Ok((items, s.analysis.sha256.clone()))
+        })?;
+        let dir = self.store.sample_dir(&sha256);
+        let files = self.edits(&sha256);
+        items.extend(files.iter().map(|path| changes::file(&dir.join("apktool-original"), &dir.join("apktool"), path)));
+        Ok(json!(items))
     }
 
     /// Com `len` 0, desfaz todas.
@@ -928,6 +969,12 @@ impl Engine {
         self.with(|s| Ok(json!(prompt::function(&s.view(), &s.pseudo, &function, deep))))
     }
 
+    /// Pedido para uma IA reescrever em Python a listagem de um módulo.
+    fn prompt_file(&self, relative: &str) -> Result<Value> {
+        let (text, _) = outputs::text(&outputs::inside(&self.output("python")?, relative)?)?;
+        Ok(json!(prompt::python(&text)))
+    }
+
     fn report(&self, format: &str, path: &str) -> Result<Value> {
         let text = self.with(|s| {
             Ok(match format {
@@ -970,6 +1017,10 @@ impl Engine {
     /// Ferramentas da análise completa que ainda não terminaram nesta amostra.
     fn pending(&self, analysis: &Analysis) -> Vec<&'static str> {
         let done = self.output_folders(&analysis.sha256);
+        if analysis.python.is_some() {
+            // O resto do arquivo é o carregador do PyInstaller; não vale o tempo do Ghidra.
+            return if done.contains(&"python") { vec![] } else { vec!["python"] };
+        }
         let ghidra = self.store.sample_dir(&analysis.sha256).join("ghidra").join("completo").is_file();
         tools_for(analysis.kind)
             .iter()
@@ -998,11 +1049,12 @@ impl Engine {
         }
         let ready: Vec<&str> = {
             let set = lock(&self.tools);
-            let ok = |id: &str| set.statuses.iter().any(|s| s.id == id && s.state == "ok");
+            let ok = |id: &str| id == "python" || set.statuses.iter().any(|s| s.id == id && s.state == "ok");
             pending.iter().copied().filter(|id| ok(id)).collect()
         };
         let label = |list: &[&str]| {
-            list.iter().filter_map(|id| tools::info(id).ok()).map(|t| t.name).collect::<Vec<_>>().join(", ")
+            let name = |id: &&str| if *id == "python" { python::NAME } else { tools::info(id).map_or("", |t| t.name) };
+            list.iter().map(name).collect::<Vec<_>>().join(", ")
         };
         let missing = label(&pending.iter().copied().filter(|id| !ready.contains(id)).collect::<Vec<_>>());
         if ready.is_empty() {
@@ -1102,6 +1154,9 @@ impl Engine {
     }
 
     fn start_tool(self: &Arc<Self>, analysis: &Arc<Analysis>, name: String, tool: &str, target: &str) -> Result<u64> {
+        if tool == "python" {
+            return self.extract_python(analysis, name);
+        }
         let path = PathBuf::from(self.store.project(&analysis.sha256).path);
         let job_tool = if tool == "remontar" { "apktool" } else { tool };
         let info = tools::info(job_tool)?;
@@ -1185,6 +1240,33 @@ impl Engine {
             }
         };
         Ok(id)
+    }
+
+    /// O próprio app separa o pacote; não depende de ferramenta externa nem executa nada.
+    fn extract_python(self: &Arc<Self>, analysis: &Arc<Analysis>, name: String) -> Result<u64> {
+        if self.jobs.running(&analysis.sha256, "python") {
+            return Err(AppError::new(python::AREA, "A extração já está rodando nesta amostra")
+                .hint("Acompanhe em Tarefas.")
+                .page("tarefas"));
+        }
+        let output = self.store.sample_dir(&analysis.sha256).join("python");
+        let start = Start {
+            tool: "python",
+            label: format!("{} em {name}", python::NAME),
+            sample: analysis.sha256.clone(),
+            sample_name: name,
+            limit: Duration::MAX,
+        };
+        let (engine, analysis) = (Arc::clone(self), analysis.clone());
+        Ok(self.jobs.task(start, move |progress| {
+            let result = store::remove_dir(&output).and_then(|()| python::extract(&analysis.bytes, &output, progress));
+            if result.is_err() {
+                // Meia extração pareceria completa.
+                let _ = store::remove_dir(&output);
+            }
+            engine.job_finished(&analysis.sha256, &result);
+            result
+        }))
     }
 
     fn job_finished(&self, sha256: &str, result: &Result<String>) {

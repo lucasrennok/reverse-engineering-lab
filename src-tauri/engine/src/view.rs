@@ -172,7 +172,7 @@ impl View<'_> {
         out
     }
 
-    fn native_lines(&self, function: &Function) -> Vec<Line> {
+    pub fn native_lines(&self, function: &Function) -> Vec<Line> {
         let a = self.analysis;
         let (Some(native), Some(offset)) = (&a.native, a.offset_of(function.id)) else {
             return Vec::new();
@@ -330,7 +330,7 @@ impl View<'_> {
     }
 
     /// Como o texto ficou depois das alterações da pessoa, se houver alguma nele.
-    fn edited_text(&self, text: &Text) -> Option<String> {
+    pub fn edited_text(&self, text: &Text) -> Option<String> {
         let (offset, len) = self.text_range(text)?;
         self.project.patches.range(offset..offset + len as u64).next()?;
         let bytes = self.patched(offset, len);

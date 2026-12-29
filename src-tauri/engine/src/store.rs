@@ -5,7 +5,7 @@
 //!   settings.json
 //!   logs.jsonl, logs.txt, logs_<dia>_<mês>_<ano>_<hora>_<minuto>.txt
 //!   samples/<sha256>/project.json     nomes, comentários, anotações e alterações
-//!   samples/<sha256>/{ghidra,jadx,apktool,ilspy,itens}/   saída das ferramentas
+//!   samples/<sha256>/{ghidra,jadx,apktool,ilspy,python,itens}/   saída das ferramentas
 //! ```
 
 use crate::error::{AppError, Result};
@@ -51,6 +51,8 @@ pub struct Project {
     pub names: BTreeMap<String, String>,
     pub comments: BTreeMap<String, String>,
     pub marks: BTreeSet<String>,
+    /// Funções cuja sugestão de nome foi recusada.
+    pub refused: BTreeSet<String>,
     /// Posição no arquivo → (byte original, byte novo).
     pub patches: BTreeMap<u64, (u8, u8)>,
     pub parent: Option<Parent>,

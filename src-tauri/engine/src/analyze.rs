@@ -6,7 +6,7 @@ use crate::error::{AppError, Result};
 use crate::model::*;
 use crate::native::{self, code, Image};
 use crate::settings::Settings;
-use crate::{rules, strings};
+use crate::{python, rules, strings};
 use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -70,6 +70,7 @@ pub fn analyze(path: &Path, name: String, bytes: Vec<u8>, settings: &Settings) -
         dex: Vec::new(),
         dex_ids: Vec::new(),
         package: None,
+        python: None,
         import_index: HashMap::new(),
         string_index: Vec::new(),
     };
@@ -103,6 +104,13 @@ pub fn analyze(path: &Path, name: String, bytes: Vec<u8>, settings: &Settings) -
     analysis.string_index.sort_unstable();
     if analysis.strings.len() >= strings::MAX_STRINGS {
         analysis.warnings.push(format!("Só os primeiros {} textos foram guardados.", strings::MAX_STRINGS));
+    }
+    if matches!(analysis.kind, Kind::Pe | Kind::Elf) {
+        analysis.python = python::find(&analysis.bytes);
+        if let Some(package) = &analysis.python {
+            let help = "O executável é só um carregador. O programa em Python está no pacote anexado a ele.";
+            analysis.facts.push(Fact { help: help.into(), ..Fact::new("Versão do Python", package.version()) });
+        }
     }
     build_map(&mut analysis);
     analysis.findings = rules::evaluate(&analysis);

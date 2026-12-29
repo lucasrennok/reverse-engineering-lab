@@ -270,6 +270,8 @@ pub struct Analysis {
     /// Id único de cada método citado, por DEX (o mesmo método pode ser citado em vários).
     pub dex_ids: Vec<Vec<u64>>,
     pub package: Option<crate::android::Package>,
+    /// Programa Python dentro do executável.
+    pub python: Option<crate::python::Package>,
     pub import_index: HashMap<u64, usize>,
     /// (chave, posição em `strings`), em ordem de chave.
     pub string_index: Vec<(u64, usize)>,
